@@ -1,0 +1,151 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id        String    @id @default(uuid())
+  name      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  branches  Branch[]
+  users     User[]
+  roles     Role[]
+  sales     Sale[]
+  payments  Payment[]
+}
+
+model Branch {
+  id        String    @id @default(uuid())
+  companyId String
+  company   Company   @relation(fields: [companyId], references: [id])
+  name      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  sales     Sale[]
+  payments  Payment[]
+}
+
+model Role {
+  id          String          @id @default(uuid())
+  companyId   String
+  company     Company         @relation(fields: [companyId], references: [id])
+  name        String
+  description String?
+  users       UserRole[]
+  permissions RolePermission[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@unique([companyId, name])
+}
+
+model Permission {
+  id          String          @id @default(uuid())
+  code        String          @unique
+  description String?
+  roles       RolePermission[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+}
+
+model User {
+  id        String     @id @default(uuid())
+  companyId String
+  company   Company    @relation(fields: [companyId], references: [id])
+  email     String     @unique
+  password  String
+  firstName String?
+  lastName  String?
+  roles     UserRole[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model UserRole {
+  userId    String
+  roleId    String
+  user      User      @relation(fields: [userId], references: [id])
+  role      Role      @relation(fields: [roleId], references: [id])
+  createdAt DateTime  @default(now())
+
+  @@id([userId, roleId])
+}
+
+enum SaleStatus {
+  pending
+  completed
+  cancelled
+}
+
+enum PaymentMethod {
+  cash
+  card
+  mobile
+}
+
+enum PaymentStatus {
+  pending
+  approved
+  rejected
+}
+
+model Sale {
+  id        String      @id @default(uuid())
+  companyId String
+  company   Company     @relation(fields: [companyId], references: [id])
+  branchId  String
+  branch    Branch      @relation(fields: [branchId], references: [id])
+  amount    Float
+  currency  String      @default("TND")
+  status    SaleStatus  @default(pending)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  payments  Payment[]
+}
+
+model Payment {
+  id        String         @id @default(uuid())
+  saleId    String
+  sale      Sale           @relation(fields: [saleId], references: [id])
+  companyId String
+  company   Company        @relation(fields: [companyId], references: [id])
+  branchId  String
+  branch    Branch         @relation(fields: [branchId], references: [id])
+  amount    Float
+  method    PaymentMethod  @default(cash)
+  status    PaymentStatus  @default(pending)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+enum SyncOutboxStatus {
+  pending
+  sent
+  failed
+}
+
+model SyncOutbox {
+  id         String            @id @default(uuid())
+  entityType String
+  entityId   String
+  eventType  String
+  payload    Json
+  status     SyncOutboxStatus  @default(pending)
+  attempts   Int               @default(0)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+}
