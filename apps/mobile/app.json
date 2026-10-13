@@ -5,9 +5,14 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "com.caisse.pos.saas"
+    },
+    "ios": {
+      "bundleIdentifier": "com.caisse.pos.saas"
     }
   }
 }

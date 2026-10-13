@@ -5,7 +5,7 @@
     "types": ["react", "react-native"],
     "outDir": "./dist",
     "rootDir": "../..",
-    "ignoreDeprecations": "5.0"
+    "ignoreDeprecations": "6.0"
   },
-  "include": ["src"]
+  "include": ["src", "App.tsx", "lib", "metro.config.js"]
 }

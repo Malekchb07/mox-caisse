@@ -1,22 +1,47 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import {
+  resolveSessionWorkspace,
+  type ClientChannel,
+  type SessionWorkspace,
+} from '@caisse/types';
 import * as bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 
 import { PrismaService } from '../prisma/prisma.service';
 
+const userWorkspaceInclude = {
+  company: {
+    include: {
+      branches: true,
+    },
+  },
+  defaultBranch: true,
+  roles: {
+    include: {
+      role: {
+        include: {
+          permissions: {
+            include: {
+              permission: true,
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.UserInclude;
+
+type UserWithWorkspace = Prisma.UserGetPayload<{ include: typeof userWorkspaceInclude }>;
+
 @Injectable()
 export class AuthService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async login(payload: { email: string; password: string }): Promise<{
+  async login(payload: { email: string; password: string; channel?: ClientChannel }): Promise<{
     accessToken: string;
     refreshToken: string;
-    user: {
-      id: string;
-      email: string;
-      roles: string[];
-      permissions: string[];
-    };
+    workspace: SessionWorkspace;
   }> {
     if (!payload.email || !payload.password) {
       throw new UnauthorizedException('Invalid credentials');
@@ -24,23 +49,8 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: payload.email },
-      include: {
-        roles: {
-          include: {
-            role: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
+      include: userWorkspaceInclude,
     });
-
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');
     }
@@ -50,52 +60,14 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    const roles = [...new Set(user.roles.map((userRole) => userRole.role.name))];
-    const permissions = [
-      ...new Set(
-        user.roles.flatMap((userRole) =>
-          userRole.role.permissions.map((rolePermission) => rolePermission.permission.code),
-        ),
-      ),
-    ];
-
-    const userPayload = {
-      id: user.id,
-      email: user.email,
-      companyId: user.companyId,
-      roles,
-      permissions,
-    };
-
-    const accessToken = jwt.sign(userPayload, this.getJwtSecret(), {
-      expiresIn: '15m',
-    });
-
-    const refreshToken = jwt.sign(
-      {
-        sub: user.id,
-        type: 'refresh',
-        email: user.email,
-      },
-      this.getJwtSecret(),
-      {
-        expiresIn: '7d',
-      },
-    );
-
-    return {
-      accessToken,
-      refreshToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        roles,
-        permissions,
-      },
-    };
+    const workspace = this.toWorkspace(user, payload.channel ?? 'mobile');
+    return this.issueTokens(user, workspace);
   }
 
-  async refresh(refreshToken: string): Promise<{ accessToken: string; user: { id: string; email: string; roles: string[]; permissions: string[] } }> {
+  async refresh(
+    refreshToken: string,
+    channel: ClientChannel = 'mobile',
+  ): Promise<{ accessToken: string; workspace: SessionWorkspace }> {
     const payload = jwt.verify(refreshToken, this.getJwtSecret()) as {
       sub: string;
       email: string;
@@ -108,28 +80,25 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
-      include: {
-        roles: {
-          include: {
-            role: {
-              include: {
-                permissions: {
-                  include: {
-                    permission: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
+      include: userWorkspaceInclude,
     });
-
     if (!user) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    const roles = [...new Set(user.roles.map((userRole) => userRole.role.name))];
+    const workspace = this.toWorkspace(user, channel);
+    const { accessToken } = this.signAccessToken(user, workspace);
+
+    return { accessToken, workspace };
+  }
+
+  private toWorkspace(user: UserWithWorkspace, channel: ClientChannel): SessionWorkspace {
+    const branch = user.defaultBranch ?? user.company.branches[0];
+    if (!branch) {
+      throw new UnauthorizedException('Aucun point de vente n’est associé à ce compte');
+    }
+
+    const roles = [...new Set(user.roles.map((userRole) => userRole.role.code || userRole.role.name))];
     const permissions = [
       ...new Set(
         user.roles.flatMap((userRole) =>
@@ -138,13 +107,56 @@ export class AuthService {
       ),
     ];
 
+    return resolveSessionWorkspace({
+      user: {
+        id: user.id,
+        email: user.email,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        roleCodes: roles,
+        permissions,
+      },
+      company: {
+        id: user.company.id,
+        name: user.company.name,
+        businessType: user.company.businessType,
+      },
+      branch: {
+        id: branch.id,
+        name: branch.name,
+        businessType: branch.businessType,
+      },
+      channel,
+    });
+  }
+
+  private issueTokens(user: UserWithWorkspace, workspace: SessionWorkspace) {
+    const { accessToken } = this.signAccessToken(user, workspace);
+    const refreshToken = jwt.sign(
+      {
+        sub: user.id,
+        type: 'refresh',
+        email: user.email,
+      },
+      this.getJwtSecret(),
+      {
+        expiresIn: '7d',
+      },
+    );
+
+    return { accessToken, refreshToken, workspace };
+  }
+
+  private signAccessToken(user: UserWithWorkspace, workspace: SessionWorkspace): { accessToken: string } {
     const accessToken = jwt.sign(
       {
         id: user.id,
         email: user.email,
-        companyId: user.companyId,
-        roles,
-        permissions,
+        companyId: workspace.company.id,
+        branchId: workspace.branch.id,
+        businessType: workspace.businessType,
+        roles: workspace.user.roles,
+        permissions: workspace.user.permissions,
       },
       this.getJwtSecret(),
       {
@@ -152,15 +164,7 @@ export class AuthService {
       },
     );
 
-    return {
-      accessToken,
-      user: {
-        id: user.id,
-        email: user.email,
-        roles,
-        permissions,
-      },
-    };
+    return { accessToken };
   }
 
   private getJwtSecret(): string {

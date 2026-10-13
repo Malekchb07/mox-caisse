@@ -14,19 +14,19 @@ import { PaymentsService } from './payments.service';
 export class PaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get()
   async findAll(): Promise<PaymentEvent[]> {
     return this.paymentsService.findAll();
   }
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get(':id')
   async findOne(@Param('id') id: string): Promise<PaymentEvent | null> {
     return this.paymentsService.findById(id);
   }
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Post()
   @ApiBody({ type: CreatePaymentDto })
   async create(@Body() payload: CreatePaymentDto): Promise<PaymentEvent> {

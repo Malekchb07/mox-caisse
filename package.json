@@ -12,7 +12,7 @@
     "dev:web": "npm --workspace apps/web run dev",
     "dev:mobile": "npm --workspace apps/mobile run dev",
     "dev:backend": "npm --workspace apps/backend run start:dev",
-    "build": "npm --workspaces --if-present run build",
+    "build": "npm --workspace packages/types run build && npm --workspace apps/backend run build && npm --workspace apps/web run build",
     "lint": "npm --workspaces --if-present run lint",
     "typecheck": "npm --workspaces --if-present run typecheck",
     "format": "prettier --write .",
@@ -27,6 +27,7 @@
     "eslint-plugin-react-hooks": "^5.0.0",
     "husky": "^9.0.0",
     "npm-run-all": "^4.0.0",
+    "patch-package": "^8.0.1",
     "prettier": "^3.9.6",
     "typescript": "^5.7.2"
   }

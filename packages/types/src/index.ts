@@ -52,10 +52,14 @@ export interface User {
 export interface Company {
   id: CompanyId;
   name: string;
+  businessType?: string;
 }
 
 export interface Branch {
   id: BranchId;
   companyId: CompanyId;
   name: string;
+  businessType?: string | null;
 }
+
+export * from './workspace';

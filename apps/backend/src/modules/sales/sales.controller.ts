@@ -14,19 +14,19 @@ import { SalesService } from './sales.service';
 export class SalesController {
   constructor(private readonly salesService: SalesService) {}
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get()
   async findAll(): Promise<SaleEvent[]> {
     return this.salesService.findAll();
   }
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get(':id')
   async findOne(@Param('id') id: string): Promise<SaleEvent | null> {
     return this.salesService.findById(id);
   }
 
-  @Roles('cashier', 'manager', 'owner')
+  @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Post()
   @ApiBody({ type: CreateSaleDto })
   async create(@Body() payload: CreateSaleDto): Promise<SaleEvent> {
