@@ -31,7 +31,14 @@ export class RolesGuard implements CanActivate {
     return true;
   }
 
-  private extractPayload(token: string): { roles: string[]; permissions: string[]; email: string; id: string } {
+  private extractPayload(token: string): {
+    roles: string[];
+    permissions: string[];
+    email: string;
+    id: string;
+    companyId: string;
+    branchId: string;
+  } {
     if (!token) {
       throw new UnauthorizedException('Missing authorization token');
     }
@@ -42,6 +49,8 @@ export class RolesGuard implements CanActivate {
         email: string;
         roles: string[];
         permissions: string[];
+        companyId: string;
+        branchId: string;
       };
 
       return {
@@ -49,6 +58,8 @@ export class RolesGuard implements CanActivate {
         email: payload.email,
         roles: payload.roles ?? [],
         permissions: payload.permissions ?? [],
+        companyId: payload.companyId,
+        branchId: payload.branchId,
       };
     } catch {
       throw new UnauthorizedException('Invalid JWT token');

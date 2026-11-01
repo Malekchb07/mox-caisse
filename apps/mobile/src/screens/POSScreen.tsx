@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Modal,
   SafeAreaView,
   ScrollView,
   StatusBar,
@@ -9,6 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 
 import { BUSINESS_TYPE_LABELS } from '@caisse/types';
@@ -20,7 +23,8 @@ import { useAuth, useWorkspace } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
-import { formatTND, isLowStock, isToday, parseDecimal, round2 } from '../utils/format';
+import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
+import { getProductImageUrl } from '../../lib/api';
 import { syncSale } from '../utils/sales';
 
 const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
@@ -29,7 +33,12 @@ const QUICK_CASH = [10, 20, 50, 100];
 export default function POSScreen() {
   const workspace = useWorkspace();
   const { token } = useAuth();
-  const { products, sales, clients, addSale } = useData();
+  const { products, productsError, productsLoading, refreshProducts, sales, clients, addSale } =
+    useData();
+  const { width, height } = useWindowDimensions();
+  const isWide = width >= 900 && width > height;
+  const catalogWidth = isWide ? (width - 48) * 0.64 : width - 32;
+  const catalogColumns = Math.max(2, Math.min(4, Math.floor(catalogWidth / 190)));
 
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Tous');
@@ -37,42 +46,75 @@ export default function POSScreen() {
   const [method, setMethod] = useState<PaymentMethod>('Cash');
   const [client, setClient] = useState<Client | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   const [discountMode, setDiscountMode] = useState<'TND' | '%'>('TND');
   const [discountInput, setDiscountInput] = useState('');
   const [received, setReceived] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<SaleRecord | null>(null);
+  const [clock, setClock] = useState(() => new Date());
+  const searchRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setClock(new Date()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const categories = useMemo(
-    () => ['Tous', ...Array.from(new Set(products.map((p) => p.category).filter((c): c is string => !!c)))],
+    () => [
+      'Tous',
+      ...Array.from(
+        new Set(
+          products.map((product) => product.category).filter((value): value is string => !!value),
+        ),
+      ),
+    ],
     [products],
   );
 
   const filteredProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter((p) => {
-      if (category !== 'Tous' && p.category !== category) return false;
-      return !q || p.name.toLowerCase().includes(q) || p.barcode.includes(q);
+    const query = search.trim().toLowerCase();
+    return products.filter((product) => {
+      if (category !== 'Tous' && product.category !== category) return false;
+      return (
+        !query ||
+        product.name.toLowerCase().includes(query) ||
+        product.barcode.toLowerCase().includes(query)
+      );
     });
   }, [products, search, category]);
 
-  const todaySales = useMemo(() => sales.filter((sale) => isToday(sale.date) && sale.status !== 'refunded'), [sales]);
+  const productRows = useMemo(
+    () =>
+      Array.from({ length: Math.ceil(filteredProducts.length / catalogColumns) }, (_, index) =>
+        filteredProducts.slice(index * catalogColumns, (index + 1) * catalogColumns),
+      ),
+    [filteredProducts, catalogColumns],
+  );
 
-  const subtotal = useMemo(() => round2(cart.reduce((sum, item) => sum + item.price * item.qty, 0)), [cart]);
+  const todaySales = useMemo(
+    () => sales.filter((sale) => isToday(sale.date) && sale.status !== 'refunded'),
+    [sales],
+  );
+  const pendingSales = useMemo(() => sales.filter((sale) => sale.synced === false).length, [sales]);
+  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.qty, 0), [cart]);
+  const subtotal = useMemo(
+    () => round3(cart.reduce((sum, item) => sum + item.price * item.qty, 0)),
+    [cart],
+  );
 
   const discount = useMemo(() => {
     const raw = parseDecimal(discountInput);
     if (Number.isNaN(raw) || raw <= 0) return 0;
-    const value = discountMode === '%' ? (subtotal * Math.min(raw, 100)) / 100 : Math.min(raw, subtotal);
-    return round2(value);
+    const value =
+      discountMode === '%' ? (subtotal * Math.min(raw, 100)) / 100 : Math.min(raw, subtotal);
+    return round3(value);
   }, [discountInput, discountMode, subtotal]);
 
-  const total = round2(Math.max(0, subtotal - discount));
+  const total = round3(Math.max(0, subtotal - discount));
   const receivedValue = parseDecimal(received);
   const hasReceived = method === 'Cash' && !Number.isNaN(receivedValue);
-  const change = hasReceived ? round2(receivedValue - total) : null;
-
-  const stockOf = (id: number) => products.find((p) => p.id === id)?.stock;
+  const change = hasReceived ? round3(receivedValue - total) : null;
 
   const addToCart = (product: Product) => {
     const inCart = cart.find((item) => item.id === product.id)?.qty ?? 0;
@@ -82,14 +124,17 @@ export default function POSScreen() {
     }
     setCart((current) => {
       const existing = current.find((item) => item.id === product.id);
-      if (existing) return current.map((item) => (item.id === product.id ? { ...item, qty: item.qty + 1 } : item));
+      if (existing)
+        return current.map((item) =>
+          item.id === product.id ? { ...item, qty: item.qty + 1 } : item,
+        );
       return [...current, { ...product, qty: 1 }];
     });
   };
 
   const updateQty = (id: number, delta: number) => {
-    const stock = stockOf(id);
-    const item = cart.find((i) => i.id === id);
+    const stock = products.find((product) => product.id === id)?.stock;
+    const item = cart.find((entry) => entry.id === id);
     if (delta > 0 && item && typeof stock === 'number' && item.qty >= stock) {
       Alert.alert('Stock insuffisant', `Il ne reste que ${stock} en stock.`);
       return;
@@ -103,11 +148,10 @@ export default function POSScreen() {
     );
   };
 
-  // Compatible douchette Bluetooth (qui "tape" le code puis Entrée) : code-barres exact => ajout direct.
   const handleSearchSubmit = () => {
-    const code = search.trim();
-    if (!code) return;
-    const match = products.find((p) => p.barcode === code);
+    const barcode = search.trim();
+    if (!barcode) return;
+    const match = products.find((product) => product.barcode === barcode);
     if (match) {
       addToCart(match);
       setSearch('');
@@ -143,7 +187,12 @@ export default function POSScreen() {
       id: now.getTime(),
       customer: client?.name ?? 'Client comptoir',
       clientId: client?.id,
-      items: cart.map((item) => ({ productId: item.id, name: item.name, price: item.price, qty: item.qty })),
+      items: cart.map((item) => ({
+        productId: item.id,
+        name: item.name,
+        price: item.price,
+        qty: item.qty,
+      })),
       subtotal,
       discount: discount || undefined,
       total,
@@ -164,159 +213,203 @@ export default function POSScreen() {
       });
       addSale(sale);
       resetSale();
+      setCartOpen(false);
       setLastSale(sale);
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <SafeAreaView style={s.container}>
-      <StatusBar barStyle="dark-content" />
+  const renderCartPanel = (inModal = false) => (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: colors.card,
+        borderRadius: inModal ? 0 : 18,
+        borderWidth: inModal ? 0 : 1,
+        borderColor: colors.border,
+        overflow: 'hidden',
+      }}
+    >
+      <View
+        style={{
+          minHeight: 60,
+          paddingHorizontal: 16,
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        }}
+      >
+        <Text style={{ color: colors.textPrimary, fontSize: 20, fontWeight: '800' }}>
+          Panier ({cartCount})
+        </Text>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Vider le panier"
+          disabled={!cart.length}
+          onPress={confirmClear}
+          style={{ minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Text
+            style={{ color: cart.length ? colors.danger : colors.textSecondary, fontWeight: '700' }}
+          >
+            Vider
+          </Text>
+        </TouchableOpacity>
+        {inModal ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Fermer le panier"
+            onPress={() => setCartOpen(false)}
+            style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 24 }}>×</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
       <ScrollView
-        contentContainerStyle={{ padding: 16, paddingBottom: 24 }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled">
-        <View style={s.card}>
-          <Text style={s.eyebrow}>{BUSINESS_TYPE_LABELS[workspace.businessType]}</Text>
-          <Text style={s.title}>{workspace.company.name}</Text>
-          <Text style={s.subtitle}>Recherche, scan et encaissement · {workspace.branch.name}</Text>
-        </View>
-
-        <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
-          <View style={[s.card, { flex: 1 }]}>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 6 }}>Ventes du jour</Text>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.textPrimary }}>{todaySales.length}</Text>
-          </View>
-          <View style={[s.card, { flex: 1 }]}>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 6 }}>CA du jour</Text>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.textPrimary }}>
-              {formatTND(todaySales.reduce((sum, sale) => sum + sale.total, 0))}
-            </Text>
-          </View>
-        </View>
-
-        <View style={[s.card, { marginTop: 16 }]}>
-          <Text style={s.sectionTitle}>Recherche / scanner</Text>
-          <TextInput
-            style={s.input}
-            placeholder="Nom ou code-barres (Entrée pour ajouter)"
-            value={search}
-            onChangeText={setSearch}
-            onSubmitEditing={handleSearchSubmit}
-            returnKeyType="done"
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {categories.length > 2 ? (
-            <View style={{ marginBottom: 6 }}>
-              <FilterChips options={categories} value={category} onChange={setCategory} />
-            </View>
-          ) : null}
-          {filteredProducts.length === 0 ? <EmptyState text="Aucun produit trouvé." /> : null}
-          {filteredProducts.map((product) => {
-            const outOfStock = typeof product.stock === 'number' && product.stock <= 0;
-            return (
-              <View
-                key={product.id}
-                style={{
-                  flexDirection: 'row',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  paddingVertical: 10,
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.border,
-                  opacity: outOfStock ? 0.5 : 1,
-                }}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary }}>{product.name}</Text>
-                  <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
-                    {formatTND(product.price)} • {product.barcode}
-                  </Text>
-                  {outOfStock ? (
-                    <View style={{ marginTop: 4 }}>
-                      <Badge label="Rupture" kind="danger" />
-                    </View>
-                  ) : isLowStock(product.stock) ? (
-                    <View style={{ marginTop: 4 }}>
-                      <Badge label={`Stock bas : ${product.stock}`} kind="warning" />
-                    </View>
-                  ) : null}
-                </View>
-                <TouchableOpacity
-                  disabled={outOfStock}
-                  style={{ backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 }}
-                  onPress={() => addToCart(product)}>
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>Ajouter</Text>
-                </TouchableOpacity>
-              </View>
-            );
-          })}
-        </View>
-
-        <View style={[s.card, { marginTop: 16 }]}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text style={s.sectionTitle}>Panier</Text>
-            {cart.length > 0 ? (
-              <TouchableOpacity onPress={confirmClear}>
-                <Text style={{ color: colors.danger, fontWeight: '700' }}>Vider</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-          {cart.length === 0 ? (
-            <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>Le panier est vide.</Text>
-          ) : (
-            cart.map((item) => (
-              <View
-                key={item.id}
-                style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{item.name}</Text>
-                  <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{formatTND(item.price)}</Text>
-                </View>
-                <QtyStepper qty={item.qty} onMinus={() => updateQty(item.id, -1)} onPlus={() => updateQty(item.id, 1)} />
-                <Text style={{ fontWeight: '700', color: colors.textPrimary, minWidth: 80, textAlign: 'right' }}>
-                  {formatTND(item.price * item.qty)}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ padding: 14, paddingBottom: 8 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {cart.length === 0 ? (
+          <EmptyState text="Votre panier est vide. Touchez un produit pour commencer." />
+        ) : (
+          cart.map((item) => (
+            <View
+              key={item.id}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingVertical: 10,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.border,
+                gap: 8,
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 80 }}>
+                <Text numberOfLines={2} style={{ color: colors.textPrimary, fontWeight: '700' }}>
+                  {item.name}
+                </Text>
+                <Text style={{ color: colors.textSecondary, marginTop: 3 }}>
+                  {formatTND(item.price)} / unité
                 </Text>
               </View>
-            ))
-          )}
-        </View>
+              <QtyStepper
+                qty={item.qty}
+                onMinus={() => updateQty(item.id, -1)}
+                onPlus={() => updateQty(item.id, 1)}
+              />
+              <View style={{ width: 88, alignItems: 'flex-end' }}>
+                <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>
+                  {formatTND(item.price * item.qty)}
+                </Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Retirer ${item.name} du panier`}
+                  onPress={() => updateQty(item.id, -item.qty)}
+                  style={{
+                    minWidth: 44,
+                    minHeight: 36,
+                    alignItems: 'flex-end',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700' }}>
+                    Retirer
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))
+        )}
 
-        <View style={[s.card, { marginTop: 16 }]}>
-          <Text style={s.sectionTitle}>Client</Text>
-          <TouchableOpacity style={[s.secondaryButton]} onPress={() => setPickerOpen(true)}>
-            <Text style={s.secondaryButtonText}>{client ? client.name : 'Client comptoir · Choisir un client'}</Text>
+        <View style={{ marginTop: 14 }}>
+          <Text style={{ color: colors.textPrimary, fontWeight: '800', marginBottom: 8 }}>
+            Client
+          </Text>
+          <TouchableOpacity
+            accessibilityRole="button"
+            style={{
+              minHeight: 48,
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: colors.border,
+              paddingHorizontal: 12,
+              justifyContent: 'center',
+            }}
+            onPress={() => setPickerOpen(true)}
+          >
+            <Text numberOfLines={1} style={{ color: colors.textPrimary, fontWeight: '600' }}>
+              {client ? `👤  ${client.name}` : '👤  Client de passage · Choisir'}
+            </Text>
           </TouchableOpacity>
         </View>
 
-        <View style={[s.card, { marginTop: 16 }]}>
-          <Text style={s.sectionTitle}>Remise</Text>
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <View style={{ marginTop: 14 }}>
+          <Text style={{ color: colors.textPrimary, fontWeight: '800', marginBottom: 8 }}>
+            Remise
+          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <TextInput
-              style={[s.input, { flex: 1, marginBottom: 0 }]}
+              accessibilityLabel="Montant ou pourcentage de remise"
+              style={{
+                flex: 1,
+                minHeight: 48,
+                borderWidth: 1,
+                borderColor: colors.border,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                color: colors.textPrimary,
+              }}
               placeholder="0"
               value={discountInput}
               onChangeText={setDiscountInput}
               keyboardType="decimal-pad"
             />
-            <Chip label="TND" active={discountMode === 'TND'} onPress={() => setDiscountMode('TND')} />
+            <Chip
+              label="TND"
+              active={discountMode === 'TND'}
+              onPress={() => setDiscountMode('TND')}
+            />
             <Chip label="%" active={discountMode === '%'} onPress={() => setDiscountMode('%')} />
           </View>
+          {discount > 0 ? (
+            <Text style={{ color: colors.danger, marginTop: 5, fontSize: 12 }}>
+              Remise appliquée : -{formatTND(discount)}
+            </Text>
+          ) : null}
         </View>
 
-        <View style={[s.card, { marginTop: 16 }]}>
-          <Text style={s.sectionTitle}>Paiement</Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {paymentMethods.map((m) => (
-              <Chip key={m} label={m} active={method === m} onPress={() => setMethod(m)} />
+        <View style={{ marginTop: 14 }}>
+          <Text style={{ color: colors.textPrimary, fontWeight: '800', marginBottom: 8 }}>
+            Paiement
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {paymentMethods.map((paymentMethod) => (
+              <Chip
+                key={paymentMethod}
+                label={paymentMethod === 'Mobile' ? 'Mobile Money' : paymentMethod}
+                active={method === paymentMethod}
+                onPress={() => setMethod(paymentMethod)}
+              />
             ))}
           </View>
-
           {method === 'Cash' ? (
-            <View style={{ marginTop: 12 }}>
+            <View style={{ marginTop: 10 }}>
               <TextInput
-                style={s.input}
+                accessibilityLabel="Montant reçu en espèces"
+                style={{
+                  minHeight: 48,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  borderRadius: 12,
+                  paddingHorizontal: 12,
+                  color: colors.textPrimary,
+                }}
                 placeholder="Montant reçu (optionnel)"
                 value={received}
                 onChangeText={setReceived}
@@ -325,7 +418,7 @@ export default function POSScreen() {
               <FilterChips
                 options={['Exact', ...QUICK_CASH.map(String)]}
                 value=""
-                onChange={(v) => setReceived(v === 'Exact' ? total.toFixed(2) : v)}
+                onChange={(value) => setReceived(value === 'Exact' ? total.toFixed(3) : value)}
               />
               {change !== null ? (
                 <Line
@@ -346,30 +439,396 @@ export default function POSScreen() {
           borderTopWidth: 1,
           borderTopColor: colors.border,
           backgroundColor: '#fff',
-        }}>
-        {discount > 0 ? <Line label="Remise" value={`-${formatTND(discount)}`} color={colors.danger} /> : null}
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10, marginTop: 4 }}>
-          <Text style={{ fontSize: 16, fontWeight: '700', color: colors.textPrimary }}>Total</Text>
-          <Text style={{ fontSize: 20, fontWeight: '800', color: colors.textPrimary }}>{formatTND(total)}</Text>
+        }}
+      >
+        <Line label="Sous-total" value={formatTND(subtotal)} />
+        {discount > 0 ? (
+          <Line
+            label={`Remise (${discountMode === '%' ? `${discountInput}%` : 'montant'})`}
+            value={`-${formatTND(discount)}`}
+            color={colors.danger}
+          />
+        ) : null}
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginVertical: 10,
+          }}
+        >
+          <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>Total</Text>
+          <Text style={{ color: colors.primary, fontSize: 22, fontWeight: '900' }}>
+            {formatTND(total)}
+          </Text>
         </View>
+        <Text style={{ color: colors.textSecondary, fontSize: 11, marginBottom: 10 }}>
+          Toutes taxes incluses
+        </Text>
         <TouchableOpacity
-          style={[s.primaryButton, { opacity: !cart.length || submitting ? 0.5 : 1 }]}
-          onPress={validateSale}
-          disabled={!cart.length || submitting}>
-          {submitting ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryButtonText}>Encaisser {formatTND(total)}</Text>}
+          accessibilityRole="button"
+          style={[
+            s.primaryButton,
+            {
+              minHeight: 56,
+              justifyContent: 'center',
+              backgroundColor: colors.primary,
+              opacity: !cart.length || submitting ? 0.5 : 1,
+            },
+          ]}
+          onPress={() => void validateSale()}
+          disabled={!cart.length || submitting}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Text style={s.primaryButtonText}>Encaisser · {formatTND(total)} ›</Text>
+          )}
         </TouchableOpacity>
       </View>
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={s.container}>
+      <StatusBar barStyle="dark-content" />
+      <View
+        style={{
+          backgroundColor: '#fff',
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', minWidth: 0 }}>
+            <View
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: 12,
+                backgroundColor: colors.primary,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginRight: 10,
+              }}
+            >
+              <Text style={{ color: '#fff', fontSize: 23, fontWeight: '900' }}>▥</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 17 }}
+                numberOfLines={1}
+              >
+                {workspace.company.name}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>
+                {workspace.branch.name} · {BUSINESS_TYPE_LABELS[workspace.businessType]}
+              </Text>
+            </View>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Badge
+              label={pendingSales ? `${pendingSales} vente(s) en attente` : 'Synchronisé'}
+              kind={pendingSales ? 'warning' : 'success'}
+            />
+            <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 4 }}>
+              {workspace.user.firstName
+                ? `Bonjour, ${workspace.user.firstName}`
+                : workspace.user.email}{' '}
+              · {clock.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+          <View
+            style={{
+              flex: 1,
+              borderRadius: 12,
+              backgroundColor: '#f8fafc',
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+            }}
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>Ventes aujourd’hui</Text>
+            <Text
+              style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800', marginTop: 2 }}
+            >
+              {todaySales.length}
+            </Text>
+          </View>
+          <View
+            style={{
+              flex: 1,
+              borderRadius: 12,
+              backgroundColor: '#f8fafc',
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+            }}
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 11 }}>Total aujourd’hui</Text>
+            <Text
+              style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800', marginTop: 2 }}
+            >
+              {formatTND(todaySales.reduce((sum, sale) => sum + sale.total, 0))}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      <View style={{ flex: 1, flexDirection: isWide ? 'row' : 'column', padding: 12, gap: 12 }}>
+        <View style={{ flex: isWide ? 1.85 : 1, minWidth: 0 }}>
+          {productsError ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              onPress={() => void refreshProducts()}
+              style={{
+                backgroundColor: '#fef3c7',
+                borderRadius: 10,
+                padding: 10,
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ color: '#92400e', fontWeight: '700' }}>
+                Catalogue local affiché — serveur indisponible. Touchez pour réessayer.
+              </Text>
+            </TouchableOpacity>
+          ) : productsLoading && products.length === 0 ? (
+            <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
+              Chargement du catalogue…
+            </Text>
+          ) : null}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              borderRadius: 14,
+              backgroundColor: '#fff',
+              borderWidth: 1,
+              borderColor: colors.border,
+              paddingHorizontal: 12,
+            }}
+          >
+            <TextInput
+              ref={searchRef}
+              accessibilityLabel="Rechercher un produit ou scanner son code-barres"
+              style={{ flex: 1, minHeight: 50, color: colors.textPrimary, fontSize: 15 }}
+              placeholder="Rechercher un produit…"
+              value={search}
+              onChangeText={setSearch}
+              onSubmitEditing={handleSearchSubmit}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Activer le champ de saisie du code-barres"
+              onPress={() => searchRef.current?.focus()}
+              style={{
+                minWidth: 44,
+                minHeight: 44,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: colors.primary, fontSize: 21 }}>▦</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={{ marginTop: 8, marginBottom: 4 }}>
+            <FilterChips options={categories} value={category} onChange={setCategory} />
+          </View>
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ paddingBottom: isWide ? 12 : 84 }}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {filteredProducts.length === 0 ? (
+              <EmptyState text="Aucun produit trouvé. Essayez un autre nom ou code-barres." />
+            ) : (
+              productRows.map((row, rowIndex) => (
+                <View key={`row-${rowIndex}`} style={{ flexDirection: 'row' }}>
+                  {row.map((product) => {
+                    const outOfStock = typeof product.stock === 'number' && product.stock <= 0;
+                    const lowStock = isLowStock(product.stock);
+                    const imageUri = getProductImageUrl(product.imageUrl);
+                    return (
+                      <View
+                        key={product.id}
+                        style={{ width: `${100 / catalogColumns}%`, padding: 5 }}
+                      >
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel={`Ajouter ${product.name}, ${formatTND(product.price)}${outOfStock ? ', épuisé' : ''}`}
+                          disabled={outOfStock}
+                          onPress={() => addToCart(product)}
+                          style={{
+                            minHeight: 148,
+                            borderRadius: 14,
+                            padding: 12,
+                            backgroundColor: '#fff',
+                            borderWidth: 1,
+                            borderColor: colors.border,
+                            opacity: outOfStock ? 0.58 : 1,
+                          }}
+                        >
+                          {imageUri ? (
+                            <Image
+                              source={{ uri: imageUri }}
+                              accessibilityLabel={`Photo de ${product.name}`}
+                              style={{
+                                width: '100%',
+                                height: 76,
+                                borderRadius: 10,
+                                backgroundColor: colors.border,
+                                marginBottom: 8,
+                              }}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View
+                              style={{
+                                width: 42,
+                                height: 42,
+                                borderRadius: 12,
+                                backgroundColor: colors.chipBg,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                marginBottom: 8,
+                              }}
+                            >
+                              <Text
+                                style={{ color: colors.primary, fontSize: 19, fontWeight: '800' }}
+                              >
+                                {(product.category ?? product.name).slice(0, 1).toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              minHeight: 38,
+                              color: colors.textPrimary,
+                              fontWeight: '700',
+                              fontSize: 14,
+                            }}
+                          >
+                            {product.name}
+                          </Text>
+                          <Text
+                            style={{
+                              color: colors.primaryDark,
+                              fontWeight: '900',
+                              fontSize: 15,
+                              marginTop: 4,
+                            }}
+                          >
+                            {formatTND(product.price)}
+                          </Text>
+                          <View style={{ marginTop: 7 }}>
+                            {outOfStock ? (
+                              <Badge label="Épuisé" kind="danger" />
+                            ) : typeof product.stock !== 'number' ? (
+                              <Badge label="Stock non suivi" />
+                            ) : lowStock ? (
+                              <Badge label={`Stock faible (${product.stock})`} kind="warning" />
+                            ) : (
+                              <Badge label={`En stock (${product.stock})`} kind="success" />
+                            )}
+                          </View>
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  })}
+                  {row.length < catalogColumns
+                    ? Array.from({ length: catalogColumns - row.length }, (_, index) => (
+                        <View
+                          key={`empty-${rowIndex}-${index}`}
+                          style={{ width: `${100 / catalogColumns}%` }}
+                        />
+                      ))
+                    : null}
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </View>
+
+        {isWide ? (
+          <View style={{ flex: 1, minWidth: 330, maxWidth: 440 }}>{renderCartPanel()}</View>
+        ) : null}
+      </View>
+
+      {!isWide ? (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={`Ouvrir le panier, ${cartCount} article(s), total ${formatTND(total)}`}
+          onPress={() => setCartOpen(true)}
+          style={{
+            position: 'absolute',
+            left: 16,
+            right: 16,
+            bottom: 12,
+            minHeight: 58,
+            borderRadius: 16,
+            paddingHorizontal: 18,
+            backgroundColor: colors.primary,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            shadowColor: '#000',
+            shadowOpacity: 0.18,
+            shadowRadius: 10,
+            elevation: 5,
+          }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16 }}>
+            🛒 Panier · {cartCount}
+          </Text>
+          <Text style={{ color: '#fff', fontWeight: '900', fontSize: 17 }}>
+            {formatTND(total)} ›
+          </Text>
+        </TouchableOpacity>
+      ) : null}
+
+      <Modal
+        visible={cartOpen && !isWide}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setCartOpen(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+          <StatusBar barStyle="dark-content" />
+          {renderCartPanel(true)}
+        </SafeAreaView>
+      </Modal>
 
       <ClientPickerModal
         visible={pickerOpen}
         clients={clients}
         onClose={() => setPickerOpen(false)}
-        onSelect={(c) => {
-          setClient(c);
+        onSelect={(selectedClient) => {
+          setClient(selectedClient);
           setPickerOpen(false);
         }}
       />
-      <ReceiptModal sale={lastSale} companyName={workspace.company.name} onClose={() => setLastSale(null)} />
+      <ReceiptModal
+        sale={lastSale}
+        companyName={workspace.company.name}
+        onClose={() => setLastSale(null)}
+      />
     </SafeAreaView>
   );
 }

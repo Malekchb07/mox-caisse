@@ -5,6 +5,8 @@ import { DashboardPage } from './pages/DashboardPage';
 import { KitchenPage } from './pages/KitchenPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosPage } from './pages/PosPage';
+import { ProductsPage } from './pages/ProductsPage';
+import { SalesPage } from './pages/SalesPage';
 import { WireframePage } from './pages/WireframePage';
 
 export const router = createBrowserRouter([
@@ -14,7 +16,13 @@ export const router = createBrowserRouter([
   },
   {
     path: '/',
-    element: <WireframePage />,
+    element: (
+      <RequireAuth>
+        <RequireModule module="backoffice.dashboard">
+          <DashboardPage />
+        </RequireModule>
+      </RequireAuth>
+    ),
   },
   {
     path: '/pos',
@@ -22,6 +30,26 @@ export const router = createBrowserRouter([
       <RequireAuth>
         <RequireModule module="pos.floor">
           <PosPage />
+        </RequireModule>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/products',
+    element: (
+      <RequireAuth>
+        <RequireModule module="catalog.products">
+          <ProductsPage />
+        </RequireModule>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/sales',
+    element: (
+      <RequireAuth>
+        <RequireModule module="sales.history">
+          <SalesPage />
         </RequireModule>
       </RequireAuth>
     ),

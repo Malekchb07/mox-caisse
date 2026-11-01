@@ -3,8 +3,9 @@ export type Product = {
   name: string;
   price: number;
   barcode: string;
-  category?: string;
-  stock?: number;
+  category?: string | null;
+  stock?: number | null;
+  imageUrl?: string | null;
 };
 
 export type CartItem = Product & { qty: number };

@@ -1,10 +1,6 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import {
-  resolveSessionWorkspace,
-  type ClientChannel,
-  type SessionWorkspace,
-} from '@caisse/types';
+import { resolveSessionWorkspace, type ClientChannel, type SessionWorkspace } from '@caisse/types';
 import * as bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 
@@ -38,7 +34,24 @@ type UserWithWorkspace = Prisma.UserGetPayload<{ include: typeof userWorkspaceIn
 export class AuthService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async login(payload: { email: string; password: string; channel?: ClientChannel }): Promise<{
+  async getBranding(companyCode: string): Promise<{ name: string }> {
+    const company = await this.prisma.company.findUnique({
+      where: { code: companyCode.trim().toLowerCase() },
+      select: { name: true },
+    });
+    if (!company) {
+      throw new NotFoundException('Établissement introuvable');
+    }
+
+    return { name: company.name };
+  }
+
+  async login(payload: {
+    companyCode?: string;
+    email: string;
+    password: string;
+    channel?: ClientChannel;
+  }): Promise<{
     accessToken: string;
     refreshToken: string;
     workspace: SessionWorkspace;
@@ -51,7 +64,10 @@ export class AuthService {
       where: { email: payload.email },
       include: userWorkspaceInclude,
     });
-    if (!user) {
+    if (
+      !user ||
+      (payload.companyCode && user.company.code !== payload.companyCode.trim().toLowerCase())
+    ) {
       throw new UnauthorizedException('Invalid credentials');
     }
 
@@ -98,7 +114,9 @@ export class AuthService {
       throw new UnauthorizedException('Aucun point de vente n’est associé à ce compte');
     }
 
-    const roles = [...new Set(user.roles.map((userRole) => userRole.role.code || userRole.role.name))];
+    const roles = [
+      ...new Set(user.roles.map((userRole) => userRole.role.code || userRole.role.name)),
+    ];
     const permissions = [
       ...new Set(
         user.roles.flatMap((userRole) =>
@@ -147,7 +165,10 @@ export class AuthService {
     return { accessToken, refreshToken, workspace };
   }
 
-  private signAccessToken(user: UserWithWorkspace, workspace: SessionWorkspace): { accessToken: string } {
+  private signAccessToken(
+    user: UserWithWorkspace,
+    workspace: SessionWorkspace,
+  ): { accessToken: string } {
     const accessToken = jwt.sign(
       {
         id: user.id,

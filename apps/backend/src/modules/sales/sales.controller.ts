@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBody, ApiTags } from '@nestjs/swagger';
 
 import { SaleEvent } from '@caisse/types';
@@ -8,6 +8,8 @@ import { RolesGuard } from '../auth/roles.guard';
 import { CreateSaleDto } from './sales.dto';
 import { SalesService } from './sales.service';
 
+type AuthenticatedRequest = { user: { companyId: string; branchId: string } };
+
 @ApiTags('sales')
 @Controller('sales')
 @UseGuards(RolesGuard)
@@ -16,8 +18,8 @@ export class SalesController {
 
   @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get()
-  async findAll(): Promise<SaleEvent[]> {
-    return this.salesService.findAll();
+  async findAll(@Req() request: AuthenticatedRequest): Promise<SaleEvent[]> {
+    return this.salesService.findAll(request.user.companyId, request.user.branchId);
   }
 
   @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
@@ -35,7 +37,10 @@ export class SalesController {
 
   @Roles('manager', 'owner')
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() payload: Partial<CreateSaleDto>): Promise<SaleEvent | null> {
+  async update(
+    @Param('id') id: string,
+    @Body() payload: Partial<CreateSaleDto>,
+  ): Promise<SaleEvent | null> {
     return this.salesService.update(id, payload as Partial<SaleEvent>);
   }
 

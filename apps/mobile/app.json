@@ -5,9 +5,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "assetBundlePatterns": [
-      "**/*"
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Autorisez Caisse POS à accéder aux photos pour les associer à vos produits."
+        }
+      ]
     ],
+    "assetBundlePatterns": ["**/*"],
     "android": {
       "package": "com.caisse.pos.saas"
     },

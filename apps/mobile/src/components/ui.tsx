@@ -10,7 +10,15 @@ export const tone = {
 };
 export type Tone = keyof typeof tone;
 
-export function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+export function Chip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -19,7 +27,8 @@ export function Chip({ label, active, onPress }: { label: string; active: boolea
         borderRadius: 999,
         paddingVertical: 8,
         paddingHorizontal: 14,
-      }}>
+      }}
+    >
       <Text style={{ color: active ? '#fff' : colors.chipText, fontWeight: '700' }}>{label}</Text>
     </TouchableOpacity>
   );
@@ -35,9 +44,18 @@ export function FilterChips<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+    >
       {options.map((option) => (
-        <Chip key={option} label={option} active={value === option} onPress={() => onChange(option)} />
+        <Chip
+          key={option}
+          label={option}
+          active={value === option}
+          onPress={() => onChange(option)}
+        />
       ))}
     </ScrollView>
   );
@@ -52,7 +70,8 @@ export function Badge({ label, kind = 'neutral' }: { label: string; kind?: Tone 
         paddingVertical: 2,
         paddingHorizontal: 8,
         alignSelf: 'flex-start',
-      }}>
+      }}
+    >
       <Text style={{ color: tone[kind].fg, fontSize: 11, fontWeight: '700' }}>{label}</Text>
     </View>
   );
@@ -60,15 +79,32 @@ export function Badge({ label, kind = 'neutral' }: { label: string; kind?: Tone 
 
 export function EmptyState({ text }: { text: string }) {
   return (
-    <Text style={{ color: colors.textSecondary, fontStyle: 'italic', textAlign: 'center', marginTop: 24 }}>{text}</Text>
+    <Text
+      style={{
+        color: colors.textSecondary,
+        fontStyle: 'italic',
+        textAlign: 'center',
+        marginTop: 24,
+      }}
+    >
+      {text}
+    </Text>
   );
 }
 
-export function QtyStepper({ qty, onMinus, onPlus }: { qty: number; onMinus: () => void; onPlus: () => void }) {
+export function QtyStepper({
+  qty,
+  onMinus,
+  onPlus,
+}: {
+  qty: number;
+  onMinus: () => void;
+  onPlus: () => void;
+}) {
   const btn = {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.border,
     justifyContent: 'center' as const,
     alignItems: 'center' as const,
@@ -78,7 +114,15 @@ export function QtyStepper({ qty, onMinus, onPlus }: { qty: number; onMinus: () 
       <TouchableOpacity style={btn} onPress={onMinus}>
         <Text style={{ fontSize: 18, fontWeight: '700', color: colors.textPrimary }}>−</Text>
       </TouchableOpacity>
-      <Text style={{ marginHorizontal: 10, fontWeight: '700', color: colors.textPrimary, minWidth: 18, textAlign: 'center' }}>
+      <Text
+        style={{
+          marginHorizontal: 10,
+          fontWeight: '700',
+          color: colors.textPrimary,
+          minWidth: 18,
+          textAlign: 'center',
+        }}
+      >
         {qty}
       </Text>
       <TouchableOpacity style={btn} onPress={onPlus}>
@@ -101,8 +145,12 @@ export function Line({
 }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 6 }}>
-      <Text style={{ color: color ?? colors.textSecondary, fontWeight: bold ? '800' : '500' }}>{label}</Text>
-      <Text style={{ color: color ?? colors.textPrimary, fontWeight: bold ? '800' : '600' }}>{value}</Text>
+      <Text style={{ color: color ?? colors.textSecondary, fontWeight: bold ? '800' : '500' }}>
+        {label}
+      </Text>
+      <Text style={{ color: color ?? colors.textPrimary, fontWeight: bold ? '800' : '600' }}>
+        {value}
+      </Text>
     </View>
   );
 }

@@ -19,9 +19,22 @@ const PERMISSION_CODES = [
 
 const TENANTS = [
   {
+    code: 'cafe-medina',
     name: 'Café Medina',
     businessType: 'cafe',
     branchName: 'Salle principale',
+    products: [
+      { name: 'Café', price: 4.5, barcode: '001', category: 'Boissons', stock: 42 },
+      { name: 'Croissant', price: 3.2, barcode: '002', category: 'Pâtisserie', stock: 18 },
+      { name: 'Sandwich', price: 8, barcode: '003', category: 'Salé', stock: 10 },
+      { name: 'Eau 50cl', price: 2, barcode: '004', category: 'Boissons', stock: 60 },
+      { name: 'Thé à la menthe', price: 3.5, barcode: '005', category: 'Boissons', stock: 35 },
+      { name: 'Jus d’orange', price: 5.5, barcode: '006', category: 'Boissons', stock: 4 },
+      { name: 'Pain au chocolat', price: 3.5, barcode: '007', category: 'Pâtisserie', stock: 14 },
+      { name: 'Makroudh', price: 2.5, barcode: '008', category: 'Pâtisserie', stock: 25 },
+      { name: 'Brik à l’œuf', price: 6, barcode: '009', category: 'Salé', stock: 12 },
+      { name: 'Salade tunisienne', price: 9, barcode: '010', category: 'Salé', stock: 0 },
+    ],
     users: [
       {
         email: 'serveur@caisse.com',
@@ -44,9 +57,15 @@ const TENANTS = [
     ],
   },
   {
+    code: 'boutique-elissa',
     name: 'Boutique Elissa',
     businessType: 'clothing',
     branchName: 'Magasin centre-ville',
+    products: [
+      { name: 'T-shirt', price: 35, barcode: '101', category: 'Vêtements', stock: 24 },
+      { name: 'Sac en cuir', price: 89, barcode: '102', category: 'Accessoires', stock: 8 },
+      { name: 'Écharpe', price: 28, barcode: '103', category: 'Accessoires', stock: 16 },
+    ],
     users: [
       {
         email: 'vendeur@caisse.com',
@@ -57,9 +76,15 @@ const TENANTS = [
     ],
   },
   {
+    code: 'epicerie-centrale',
     name: 'Épicerie Centrale',
     businessType: 'grocery',
     branchName: 'Caisse 1',
+    products: [
+      { name: 'Eau minérale 1,5L', price: 1.2, barcode: '201', category: 'Boissons', stock: 36 },
+      { name: 'Lait', price: 1.5, barcode: '202', category: 'Épicerie', stock: 20 },
+      { name: 'Huile d’olive', price: 18, barcode: '203', category: 'Épicerie', stock: 12 },
+    ],
     users: [
       {
         email: 'caissier@caisse.com',
@@ -127,6 +152,7 @@ async function main() {
     if (!company) {
       company = await prisma.company.create({
         data: {
+          code: tenant.code,
           name: tenant.name,
           businessType: tenant.businessType,
         },
@@ -134,7 +160,7 @@ async function main() {
     } else {
       company = await prisma.company.update({
         where: { id: company.id },
-        data: { businessType: tenant.businessType },
+        data: { businessType: tenant.businessType, code: tenant.code },
       });
     }
 
@@ -180,6 +206,27 @@ async function main() {
         create: {
           userId: user.id,
           roleId: role.id,
+        },
+      });
+    }
+
+    for (const product of tenant.products) {
+      await prisma.product.upsert({
+        where: {
+          companyId_barcode: {
+            companyId: company.id,
+            barcode: product.barcode,
+          },
+        },
+        update: {
+          name: product.name,
+          price: product.price,
+          category: product.category,
+          stock: product.stock,
+        },
+        create: {
+          ...product,
+          companyId: company.id,
         },
       });
     }

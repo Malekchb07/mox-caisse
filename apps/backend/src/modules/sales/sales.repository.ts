@@ -25,8 +25,9 @@ export class SalesRepository {
     return this.toEvent(created);
   }
 
-  async findAll(): Promise<SaleEvent[]> {
+  async findAll(companyId: string, branchId: string): Promise<SaleEvent[]> {
     const rows = await this.prisma.sale.findMany({
+      where: { companyId, branchId },
       orderBy: { createdAt: 'desc' },
     });
 

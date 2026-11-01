@@ -1,0 +1,78 @@
+import { BUSINESS_TYPE_LABELS, STAFF_ROLE_LABELS } from '@caisse/types';
+import { NavLink } from 'react-router-dom';
+
+import { useAuth, useWorkspace } from '../auth/AuthContext';
+
+export function BackofficeLayout({ children }: { children: React.ReactNode }) {
+  const workspace = useWorkspace();
+  const { logout } = useAuth();
+  const roleLabel = workspace.user.roles.map((role) => STAFF_ROLE_LABELS[role]).join(', ');
+
+  return (
+    <div className="backoffice-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">C</span>
+          <span>
+            Caisse<span className="brand-light">Pro</span>
+          </span>
+        </div>
+        <div className="tenant-card">
+          <span className="tenant-icon">▦</span>
+          <span className="tenant-copy">
+            <strong>{workspace.company.name}</strong>
+            <small>{workspace.branch.name}</small>
+          </span>
+        </div>
+        <p className="nav-caption">ESPACE DE GESTION</p>
+        <nav className="side-nav" aria-label="Navigation principale">
+          <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')}>
+            <span>◫</span> Tableau de bord
+          </NavLink>
+          {workspace.modules.includes('catalog.products') ? (
+            <NavLink to="/products" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>▤</span> Produits
+            </NavLink>
+          ) : null}
+          {workspace.modules.includes('sales.history') ? (
+            <NavLink to="/sales" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>↗</span> Ventes
+            </NavLink>
+          ) : null}
+          {workspace.modules.includes('pos.floor') ? (
+            <NavLink to="/pos" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>▣</span> Caisse
+            </NavLink>
+          ) : null}
+        </nav>
+        <div className="sidebar-bottom">
+          <span className="user-avatar">
+            {(workspace.user.firstName?.[0] ?? workspace.user.email[0]).toUpperCase()}
+          </span>
+          <span className="user-copy">
+            <strong>
+              {[workspace.user.firstName, workspace.user.lastName].filter(Boolean).join(' ') ||
+                workspace.user.email}
+            </strong>
+            <small>{roleLabel || BUSINESS_TYPE_LABELS[workspace.businessType]}</small>
+          </span>
+          <button type="button" className="logout-button" onClick={logout} aria-label="Déconnexion">
+            ↪
+          </button>
+        </div>
+      </aside>
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="mobile-brand">
+            <span className="brand-mark">C</span> CaissePro
+          </div>
+          <span className="topbar-context">{BUSINESS_TYPE_LABELS[workspace.businessType]}</span>
+          <span className="topbar-status">
+            <i /> Connecté
+          </span>
+        </header>
+        <main className="main-content">{children}</main>
+      </div>
+    </div>
+  );
+}

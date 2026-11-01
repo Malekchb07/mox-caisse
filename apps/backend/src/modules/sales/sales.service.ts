@@ -12,8 +12,8 @@ export class SalesService {
     private readonly salesRepository: SalesRepository,
   ) {}
 
-  async findAll(): Promise<SaleEvent[]> {
-    return this.salesRepository.findAll();
+  async findAll(companyId: string, branchId: string): Promise<SaleEvent[]> {
+    return this.salesRepository.findAll(companyId, branchId);
   }
 
   async findById(id: string): Promise<SaleEvent | null> {

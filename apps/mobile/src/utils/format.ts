@@ -2,11 +2,12 @@ import type { SaleRecord } from '../types/index';
 
 export const LOW_STOCK_THRESHOLD = 5;
 
-export const round2 = (n: number) => Math.round(n * 100) / 100;
-export const formatTND = (n: number) => `${n.toFixed(2)} TND`;
+export const round3 = (n: number) => Math.round(n * 1000) / 1000;
+export const formatTND = (n: number) => `${n.toFixed(3)} TND`;
 export const parseDecimal = (value: string) => parseFloat(value.replace(',', '.'));
 export const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-export const isLowStock = (stock?: number) => typeof stock === 'number' && stock <= LOW_STOCK_THRESHOLD;
+export const isLowStock = (stock?: number | null) =>
+  typeof stock === 'number' && stock <= LOW_STOCK_THRESHOLD;
 export const isRefunded = (sale: SaleRecord) => sale.status === 'refunded';
 
 export const startOfDay = (date = new Date()) => {
@@ -45,17 +46,17 @@ export function buildReceiptText(sale: SaleRecord, companyName: string) {
     formatDateTime(sale.date),
     `Client : ${sale.customer}`,
     '--------------------------------',
-    ...sale.items.map((i) => `${i.qty} x ${i.name}  ${(i.price * i.qty).toFixed(2)}`),
+    ...sale.items.map((i) => `${i.qty} x ${i.name}  ${(i.price * i.qty).toFixed(3)}`),
     '--------------------------------',
   ];
   if (sale.discount) {
-    lines.push(`Sous-total : ${(sale.subtotal ?? sale.total + sale.discount).toFixed(2)} TND`);
-    lines.push(`Remise : -${sale.discount.toFixed(2)} TND`);
+    lines.push(`Sous-total : ${(sale.subtotal ?? sale.total + sale.discount).toFixed(3)} TND`);
+    lines.push(`Remise : -${sale.discount.toFixed(3)} TND`);
   }
-  lines.push(`TOTAL : ${sale.total.toFixed(2)} TND`);
+  lines.push(`TOTAL : ${sale.total.toFixed(3)} TND`);
   lines.push(`Paiement : ${sale.paymentMethod}`);
-  if (sale.amountReceived != null) lines.push(`Reçu : ${sale.amountReceived.toFixed(2)} TND`);
-  if (sale.change != null && sale.change > 0) lines.push(`Rendu : ${sale.change.toFixed(2)} TND`);
+  if (sale.amountReceived != null) lines.push(`Reçu : ${sale.amountReceived.toFixed(3)} TND`);
+  if (sale.change != null && sale.change > 0) lines.push(`Rendu : ${sale.change.toFixed(3)} TND`);
   if (sale.status === 'refunded') lines.push('*** VENTE REMBOURSÉE ***');
   lines.push('Merci de votre visite !');
   return lines.join('\n');

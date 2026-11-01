@@ -1,13 +1,47 @@
-import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
+import {
+  createProduct as createProductRequest,
+  deleteProduct as deleteProductRequest,
+  deleteProductImage as deleteProductImageRequest,
+  getProducts,
+  updateProduct as updateProductRequest,
+  uploadProductImage as uploadProductImageRequest,
+  type ProductPayload,
+} from '../../lib/api';
 import { seedClients, seedHistory, seedProducts, seedTables } from '../data/mockData';
-import type { Client, DiningTable, KitchenTicket, KitchenTicketStatus, Product, SaleItem, SaleRecord } from '../types';
+import type {
+  Client,
+  DiningTable,
+  KitchenTicket,
+  KitchenTicketStatus,
+  Product,
+  SaleItem,
+  SaleRecord,
+} from '../types';
+import { useAuth } from './AuthContext';
 
 type DataContextValue = {
   products: Product[];
-  addProduct: (product: Omit<Product, 'id'>) => void;
-  updateProduct: (product: Product) => void;
-  deleteProduct: (id: number) => void;
+  productsLoading: boolean;
+  productsError: string | null;
+  refreshProducts: () => Promise<void>;
+  addProduct: (product: ProductPayload) => Promise<Product>;
+  updateProduct: (product: Product) => Promise<Product>;
+  deleteProduct: (id: number) => Promise<void>;
+  uploadProductImage: (
+    id: number,
+    image: { uri: string; fileName?: string | null; mimeType?: string | null },
+  ) => Promise<void>;
+  deleteProductImage: (id: number) => Promise<void>;
 
   sales: SaleRecord[];
   addSale: (sale: SaleRecord) => void;
@@ -31,22 +65,79 @@ type DataContextValue = {
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const [products, setProducts] = useState<Product[]>(seedProducts);
+  const { token, workspace } = useAuth();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [productsError, setProductsError] = useState<string | null>(null);
   const [sales, setSales] = useState<SaleRecord[]>(seedHistory);
   const [clients, setClients] = useState<Client[]>(seedClients);
   const [tables, setTables] = useState<DiningTable[]>(seedTables);
   const [kitchenTickets, setKitchenTickets] = useState<KitchenTicket[]>([]);
 
-  const addProduct = (product: Omit<Product, 'id'>) => {
-    setProducts((current) => [...current, { ...product, id: Date.now() }]);
+  const refreshProducts = useCallback(async () => {
+    if (!token || !workspace) {
+      setProducts([]);
+      setProductsError(null);
+      setProductsLoading(false);
+      return;
+    }
+
+    setProductsLoading(true);
+    setProductsError(null);
+    try {
+      setProducts(await getProducts(token));
+    } catch (error) {
+      setProducts(seedProducts);
+      setProductsError(
+        error instanceof Error ? error.message : 'Impossible de charger les produits.',
+      );
+    } finally {
+      setProductsLoading(false);
+    }
+  }, [token, workspace]);
+
+  useEffect(() => {
+    void refreshProducts();
+  }, [refreshProducts]);
+
+  const addProduct = async (product: ProductPayload) => {
+    const saved = await createProductRequest(product, token);
+    setProducts((current) => [...current, saved]);
+    return saved;
   };
 
-  const updateProduct = (product: Product) => {
-    setProducts((current) => current.map((item) => (item.id === product.id ? product : item)));
+  const updateProduct = async (product: Product) => {
+    const saved = await updateProductRequest(
+      product.id,
+      {
+        name: product.name,
+        price: product.price,
+        barcode: product.barcode,
+        category: product.category,
+        stock: product.stock,
+      },
+      token,
+    );
+    setProducts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    return saved;
   };
 
-  const deleteProduct = (id: number) => {
+  const deleteProduct = async (id: number) => {
+    await deleteProductRequest(id, token);
     setProducts((current) => current.filter((item) => item.id !== id));
+  };
+
+  const uploadProductImage = async (
+    id: number,
+    image: { uri: string; fileName?: string | null; mimeType?: string | null },
+  ) => {
+    const saved = await uploadProductImageRequest(id, image, token);
+    setProducts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+  };
+
+  const deleteProductImage = async (id: number) => {
+    const saved = await deleteProductImageRequest(id, token);
+    setProducts((current) => current.map((item) => (item.id === saved.id ? saved : item)));
   };
 
   const addSale = (sale: SaleRecord) => {
@@ -62,36 +153,47 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (sale.clientId != null) {
       setClients((current) =>
         current.map((client) =>
-          client.id === sale.clientId ? { ...client, totalSpent: client.totalSpent + sale.total } : client,
+          client.id === sale.clientId
+            ? { ...client, totalSpent: client.totalSpent + sale.total }
+            : client,
         ),
       );
     }
   };
 
-  const refundSale = useCallback((id: number) => {
-    const sale = sales.find((item) => item.id === id);
-    if (!sale || sale.status === 'refunded') return;
+  const refundSale = useCallback(
+    (id: number) => {
+      const sale = sales.find((item) => item.id === id);
+      if (!sale || sale.status === 'refunded') return;
 
-    setSales((current) => current.map((item) => (item.id === id ? { ...item, status: 'refunded' } : item)));
-    setProducts((current) =>
-      current.map((product) => {
-        const sold = sale.items.find((item) => item.productId === product.id);
-        return sold && typeof product.stock === 'number' ? { ...product, stock: product.stock + sold.qty } : product;
-      }),
-    );
-    if (sale.clientId != null) {
-      setClients((current) =>
-        current.map((client) =>
-          client.id === sale.clientId
-            ? { ...client, totalSpent: Math.max(0, client.totalSpent - sale.total) }
-            : client,
-        ),
+      setSales((current) =>
+        current.map((item) => (item.id === id ? { ...item, status: 'refunded' } : item)),
       );
-    }
-  }, [sales]);
+      setProducts((current) =>
+        current.map((product) => {
+          const sold = sale.items.find((item) => item.productId === product.id);
+          return sold && typeof product.stock === 'number'
+            ? { ...product, stock: product.stock + sold.qty }
+            : product;
+        }),
+      );
+      if (sale.clientId != null) {
+        setClients((current) =>
+          current.map((client) =>
+            client.id === sale.clientId
+              ? { ...client, totalSpent: Math.max(0, client.totalSpent - sale.total) }
+              : client,
+          ),
+        );
+      }
+    },
+    [sales],
+  );
 
   const markSaleSynced = (id: number) => {
-    setSales((current) => current.map((sale) => (sale.id === id ? { ...sale, synced: true } : sale)));
+    setSales((current) =>
+      current.map((sale) => (sale.id === id ? { ...sale, synced: true } : sale)),
+    );
   };
 
   const addClient = (client: Omit<Client, 'id' | 'totalSpent'>) => {
@@ -113,7 +215,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   };
 
   const freeTable = (tableId: number) => {
-    setTables((current) => current.map((table) => (table.id === tableId ? { ...table, status: 'free' } : table)));
+    setTables((current) =>
+      current.map((table) => (table.id === tableId ? { ...table, status: 'free' } : table)),
+    );
   };
 
   const sendKitchenTicket = (tableLabel: string, items: SaleItem[]) => {
@@ -138,9 +242,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       products,
+      productsLoading,
+      productsError,
+      refreshProducts,
       addProduct,
       updateProduct,
       deleteProduct,
+      uploadProductImage,
+      deleteProductImage,
       sales,
       addSale,
       refundSale,
@@ -156,7 +265,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
       sendKitchenTicket,
       updateKitchenTicketStatus,
     }),
-    [products, sales, clients, tables, kitchenTickets, refundSale],
+    [
+      products,
+      productsLoading,
+      productsError,
+      refreshProducts,
+      sales,
+      clients,
+      tables,
+      kitchenTickets,
+      refundSale,
+    ],
   );
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;

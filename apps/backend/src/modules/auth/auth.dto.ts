@@ -1,6 +1,11 @@
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 
 export class LoginDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9-]+$/i)
+  companyCode?: string;
+
   @IsEmail()
   email = '';
 

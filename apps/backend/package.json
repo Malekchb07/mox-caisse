@@ -6,8 +6,8 @@
     "build": "npx tsc -p ../../packages/types/tsconfig.json && nest build",
     "postinstall": "prisma generate",
     "start": "npm run build && node dist/apps/backend/src/main",
-    "start:dev": "nest start --watch",
-    "start:debug": "nest start --debug --watch",
+    "start:dev": "nest start --watch --entryFile apps/backend/src/main",
+    "start:debug": "nest start --debug --watch --entryFile apps/backend/src/main",
     "start:prod": "node dist/apps/backend/src/main",
     "lint": "eslint . --ext .ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -42,7 +42,9 @@
     "@nestjs/cli": "^11.0.0",
     "@nestjs/schematics": "^11.0.0",
     "@types/bcrypt": "^6.0.0",
+    "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.3.0",
     "typescript": "^5.7.2"
   }
 }

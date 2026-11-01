@@ -1,5 +1,13 @@
 import { useMemo, useState } from 'react';
-import { Alert, SafeAreaView, ScrollView, StatusBar, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { BUSINESS_TYPE_LABELS } from '@caisse/types';
 
 import ReceiptModal from '../../components/ReceiptModal';
@@ -8,7 +16,7 @@ import { useAuth, useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
 import type { CartItem, PaymentMethod, Product, SaleRecord } from '../../types';
-import { formatTND, round2 } from '../../utils/format';
+import { formatTND, round3 } from '../../utils/format';
 import { syncSale } from '../../utils/sales';
 
 const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
@@ -29,12 +37,18 @@ export default function HospitalityFloorScreen() {
   const [receipt, setReceipt] = useState<SaleRecord | null>(null);
 
   const activeTable = tables.find((t) => t.id === activeId) ?? null;
-  const lines = useMemo(() => (activeTable ? orders[activeTable.id] ?? [] : []), [activeTable, orders]);
-  const total = useMemo(() => round2(lines.reduce((sum, l) => sum + l.price * l.qty, 0)), [lines]);
+  const lines = useMemo(
+    () => (activeTable ? (orders[activeTable.id] ?? []) : []),
+    [activeTable, orders],
+  );
+  const total = useMemo(() => round3(lines.reduce((sum, l) => sum + l.price * l.qty, 0)), [lines]);
   const unsentCount = lines.reduce((sum, l) => sum + (l.qty - l.sent), 0);
 
   const categories = useMemo(
-    () => ['Tous', ...Array.from(new Set(products.map((p) => p.category).filter((c): c is string => !!c)))],
+    () => [
+      'Tous',
+      ...Array.from(new Set(products.map((p) => p.category).filter((c): c is string => !!c))),
+    ],
     [products],
   );
   const menu = category === 'Tous' ? products : products.filter((p) => p.category === category);
@@ -61,11 +75,16 @@ export default function HospitalityFloorScreen() {
     if (!activeTable) return;
     const next = line.qty + delta;
     if (delta < 0 && next < line.sent) {
-      Alert.alert('Déjà en cuisine', 'Cet article a déjà été envoyé en cuisine, il ne peut plus être retiré ici.');
+      Alert.alert(
+        'Déjà en cuisine',
+        'Cet article a déjà été envoyé en cuisine, il ne peut plus être retiré ici.',
+      );
       return;
     }
     updateLines(activeTable.id, (current) =>
-      next <= 0 ? current.filter((l) => l.id !== line.id) : current.map((l) => (l.id === line.id ? { ...l, qty: next } : l)),
+      next <= 0
+        ? current.filter((l) => l.id !== line.id)
+        : current.map((l) => (l.id === line.id ? { ...l, qty: next } : l)),
     );
   };
 
@@ -129,10 +148,14 @@ export default function HospitalityFloorScreen() {
 
   const closeTable = () => {
     if (unsentCount > 0) {
-      Alert.alert('Articles non envoyés', "Certains articles n'ont pas été envoyés en cuisine. Encaisser quand même ?", [
-        { text: 'Annuler', style: 'cancel' },
-        { text: 'Encaisser', onPress: doClose },
-      ]);
+      Alert.alert(
+        'Articles non envoyés',
+        "Certains articles n'ont pas été envoyés en cuisine. Encaisser quand même ?",
+        [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Encaisser', onPress: doClose },
+        ],
+      );
       return;
     }
     Alert.alert('Encaisser la table', `Encaisser ${formatTND(total)} (${method}) ?`, [
@@ -144,12 +167,16 @@ export default function HospitalityFloorScreen() {
   return (
     <SafeAreaView style={s.container}>
       <StatusBar barStyle="dark-content" />
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={s.card}>
           <Text style={s.eyebrow}>{BUSINESS_TYPE_LABELS[workspace.businessType]}</Text>
           <Text style={s.title}>{workspace.company.name}</Text>
           <Text style={s.subtitle}>
-            {workspace.branch.name} · {activeTable ? `Table ${activeTable.label}` : 'Sélectionnez une table'}
+            {workspace.branch.name} ·{' '}
+            {activeTable ? `Table ${activeTable.label}` : 'Sélectionnez une table'}
           </Text>
           <Text style={[s.subtitle, { marginTop: 4 }]}>
             {freeCount} libre(s) · {tables.length - freeCount} occupée(s)
@@ -162,7 +189,10 @@ export default function HospitalityFloorScreen() {
             {tables.map((table) => {
               const selected = activeId === table.id;
               const occupied = table.status === 'occupied';
-              const tableTotal = (orders[table.id] ?? []).reduce((sum, l) => sum + l.price * l.qty, 0);
+              const tableTotal = (orders[table.id] ?? []).reduce(
+                (sum, l) => sum + l.price * l.qty,
+                0,
+              );
               return (
                 <TouchableOpacity
                   key={table.id}
@@ -173,12 +203,24 @@ export default function HospitalityFloorScreen() {
                     paddingVertical: 14,
                     borderRadius: 12,
                     alignItems: 'center',
-                    backgroundColor: selected ? colors.primary : occupied ? colors.dangerBg : colors.chipBg,
-                  }}>
-                  <Text style={{ fontWeight: '800', color: selected ? '#fff' : occupied ? colors.danger : colors.chipText }}>
+                    backgroundColor: selected
+                      ? colors.primary
+                      : occupied
+                        ? colors.dangerBg
+                        : colors.chipBg,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontWeight: '800',
+                      color: selected ? '#fff' : occupied ? colors.danger : colors.chipText,
+                    }}
+                  >
                     {table.label}
                   </Text>
-                  <Text style={{ fontSize: 11, color: selected ? '#dbeafe' : colors.textSecondary }}>
+                  <Text
+                    style={{ fontSize: 11, color: selected ? '#dbeafe' : colors.textSecondary }}
+                  >
                     {tableTotal > 0 ? formatTND(tableTotal) : `${table.seats} pl.`}
                   </Text>
                 </TouchableOpacity>
@@ -191,7 +233,9 @@ export default function HospitalityFloorScreen() {
           <>
             <View style={[s.card, { marginTop: 16 }]}>
               <Text style={s.sectionTitle}>Carte</Text>
-              {categories.length > 2 ? <FilterChips options={categories} value={category} onChange={setCategory} /> : null}
+              {categories.length > 2 ? (
+                <FilterChips options={categories} value={category} onChange={setCategory} />
+              ) : null}
               {menu.map((product) => (
                 <TouchableOpacity
                   key={product.id}
@@ -202,8 +246,11 @@ export default function HospitalityFloorScreen() {
                     paddingVertical: 12,
                     borderBottomWidth: 1,
                     borderBottomColor: colors.border,
-                  }}>
-                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{product.name}</Text>
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+                    {product.name}
+                  </Text>
                   <Text style={{ color: colors.textSecondary }}>{formatTND(product.price)}</Text>
                 </TouchableOpacity>
               ))}
@@ -212,14 +259,24 @@ export default function HospitalityFloorScreen() {
             <View style={[s.card, { marginTop: 16 }]}>
               <Text style={s.sectionTitle}>Ticket {activeTable.label}</Text>
               {lines.length === 0 ? (
-                <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>Aucun article.</Text>
+                <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>
+                  Aucun article.
+                </Text>
               ) : (
                 lines.map((line) => (
                   <View
                     key={line.id}
-                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 }}>
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      paddingVertical: 6,
+                    }}
+                  >
                     <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>{line.name}</Text>
+                      <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
+                        {line.name}
+                      </Text>
                       {line.sent >= line.qty ? (
                         <Badge label="En cuisine" kind="success" />
                       ) : line.sent > 0 ? (
@@ -228,8 +285,14 @@ export default function HospitalityFloorScreen() {
                         <Badge label="À envoyer" kind="neutral" />
                       )}
                     </View>
-                    <QtyStepper qty={line.qty} onMinus={() => changeQty(line, -1)} onPlus={() => changeQty(line, 1)} />
-                    <Text style={{ fontWeight: '700', minWidth: 76, textAlign: 'right' }}>{formatTND(line.price * line.qty)}</Text>
+                    <QtyStepper
+                      qty={line.qty}
+                      onMinus={() => changeQty(line, -1)}
+                      onPlus={() => changeQty(line, 1)}
+                    />
+                    <Text style={{ fontWeight: '700', minWidth: 76, textAlign: 'right' }}>
+                      {formatTND(line.price * line.qty)}
+                    </Text>
                   </View>
                 ))
               )}
@@ -250,7 +313,8 @@ export default function HospitalityFloorScreen() {
             <TouchableOpacity
               style={[s.secondaryButton, { marginTop: 16, opacity: unsentCount ? 1 : 0.5 }]}
               onPress={sendToKitchen}
-              disabled={!unsentCount}>
+              disabled={!unsentCount}
+            >
               <Text style={s.secondaryButtonText}>
                 {unsentCount ? `Envoyer en cuisine (${unsentCount})` : 'Tout est envoyé en cuisine'}
               </Text>
@@ -260,18 +324,26 @@ export default function HospitalityFloorScreen() {
               <TouchableOpacity
                 style={[s.primaryButton, { marginTop: 10, opacity: submitting ? 0.5 : 1 }]}
                 onPress={closeTable}
-                disabled={submitting}>
+                disabled={submitting}
+              >
                 <Text style={s.primaryButtonText}>Encaisser {formatTND(total)} et libérer</Text>
               </TouchableOpacity>
             ) : activeTable.status === 'occupied' ? (
-              <TouchableOpacity style={[s.primaryButton, { marginTop: 10 }]} onPress={releaseEmptyTable}>
+              <TouchableOpacity
+                style={[s.primaryButton, { marginTop: 10 }]}
+                onPress={releaseEmptyTable}
+              >
                 <Text style={s.primaryButtonText}>Libérer la table</Text>
               </TouchableOpacity>
             ) : null}
           </>
         ) : null}
       </ScrollView>
-      <ReceiptModal sale={receipt} companyName={workspace.company.name} onClose={() => setReceipt(null)} />
+      <ReceiptModal
+        sale={receipt}
+        companyName={workspace.company.name}
+        onClose={() => setReceipt(null)}
+      />
     </SafeAreaView>
   );
 }

@@ -3,14 +3,17 @@ import 'dotenv/config';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import express from 'express';
 import helmet from 'helmet';
 
+import { getProductImageDirectory } from './modules/products/product-images.storage';
 import { AppModule } from './app.module';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
   app.use(helmet());
+  app.use('/uploads/products', express.static(getProductImageDirectory(), { index: false }));
   app.enableCors({
     origin: true,
     credentials: true,

@@ -8,7 +8,7 @@ type AuthContextValue = {
   token: string;
   workspace: SessionWorkspace | null;
   isAuthenticating: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (companyCode: string, email: string, password: string) => Promise<void>;
   logout: () => void;
 };
 
@@ -19,10 +19,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspace, setWorkspace] = useState<SessionWorkspace | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
-  const login = async (email: string, password: string) => {
+  const login = async (companyCode: string, email: string, password: string) => {
     setIsAuthenticating(true);
     try {
-      const response = await loginToBackend(email, password);
+      const response = await loginToBackend(companyCode, email, password);
       setToken(response.accessToken);
       setWorkspace(response.workspace);
     } finally {
