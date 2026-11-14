@@ -1,6 +1,11 @@
 import type { SessionWorkspace } from '@caisse/types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000';
+const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const API_BASE_URL =
+  configuredApiUrl ||
+  (typeof window === 'undefined'
+    ? 'http://localhost:3000'
+    : `${window.location.protocol}//${window.location.hostname}:3000`);
 
 export type Product = {
   id: number;

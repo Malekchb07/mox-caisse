@@ -130,6 +130,8 @@ Le back-office Vite écoute par défaut sur `http://localhost:5173` et appelle l
 
 Pour se connecter depuis un appareil mobile physique, celui-ci et l’ordinateur exécutant le backend doivent être joignables sur le même réseau ; au besoin, configurez `EXPO_PUBLIC_API_URL` dans l’environnement Expo. `localhost` sur un téléphone désigne le téléphone lui-même, pas l’ordinateur. Le lancement groupé `npm run dev` démarre les trois workspaces.
 
+Pour installer le serveur local et le back-office sur un PC Windows depuis une clé USB, suivez le [guide d’installation Windows](deployment/windows/INSTALLER-USB.md). Cette première version utilise PostgreSQL installé séparément et requiert Internet pendant la préparation initiale.
+
 Le backend propose également les commandes Prisma définies dans `apps/backend/package.json`, notamment pour générer le client, synchroniser le schéma avec la base et charger les données de démonstration. Configurez la base avant d’exécuter ces commandes.
 
 L’écran de connexion mobile demande un **code d’établissement** afin d’afficher le nom de l’entreprise avant l’authentification. Ce code est enregistré dans `Company.code` ; configurez un code unique pour chaque entreprise. Le seed de démonstration utilise `cafe-medina`, `boutique-elissa` et `epicerie-centrale`. Après une mise à jour du schéma, exécutez `npm --workspace apps/backend run db:push`, puis `npm --workspace apps/backend run db:seed`.
