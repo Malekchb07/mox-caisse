@@ -1,4 +1,4 @@
-import { PartialType } from '@nestjs/swagger';
+import { OmitType, PartialType } from '@nestjs/swagger';
 import { IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateProductDto {
@@ -22,6 +22,11 @@ export class CreateProductDto {
   @IsInt()
   @Min(0)
   stock?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  lowStockThreshold = 5;
 }
 
-export class UpdateProductDto extends PartialType(CreateProductDto) {}
+export class UpdateProductDto extends PartialType(OmitType(CreateProductDto, ['stock'] as const)) {}

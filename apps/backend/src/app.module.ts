@@ -5,9 +5,14 @@ import { AppService } from './app.service';
 import { AuthModule } from './modules/auth/auth.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { CompaniesModule } from './modules/companies/companies.module';
+import { CustomersModule } from './modules/customers/customers.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { HospitalityModule } from './modules/hospitality/hospitality.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { ProductsModule } from './modules/products/products.module';
+import { ProcurementModule } from './modules/procurement/procurement.module';
+import { CashRegisterModule } from './modules/cash-register/cash-register.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { SalesModule } from './modules/sales/sales.module';
@@ -23,6 +28,11 @@ import { UsersModule } from './modules/users/users.module';
     PermissionsModule,
     ProductsModule,
     CompaniesModule,
+    CustomersModule,
+    InventoryModule,
+    HospitalityModule,
+    CashRegisterModule,
+    ProcurementModule,
     BranchesModule,
     SalesModule,
     PaymentsModule,

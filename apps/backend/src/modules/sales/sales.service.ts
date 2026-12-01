@@ -1,62 +1,77 @@
 import { Injectable } from '@nestjs/common';
 
-import { SaleEvent } from '@caisse/types';
+import { BadRequestException } from '@nestjs/common';
+import { SaleEvent, SalePageEvent } from '@caisse/types';
 
-import { PrismaService } from '../prisma/prisma.service';
-import { SalesRepository } from './sales.repository';
+import { CreateSaleInput, SaleQuery, SalesRepository } from './sales.repository';
 
 @Injectable()
 export class SalesService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly salesRepository: SalesRepository,
-  ) {}
+  constructor(private readonly salesRepository: SalesRepository) {}
 
-  async findAll(companyId: string, branchId: string): Promise<SaleEvent[]> {
-    return this.salesRepository.findAll(companyId, branchId);
+  async findAll(companyId: string, branchId: string, query: SaleQuery): Promise<SalePageEvent> {
+    if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
+      throw new BadRequestException('La date de début doit précéder la date de fin.');
+    }
+    if (query.pageSize > 100) {
+      throw new BadRequestException('La taille de page maximale est de 100.');
+    }
+    return this.salesRepository.findAll(companyId, branchId, query);
   }
 
-  async findById(id: string): Promise<SaleEvent | null> {
-    return this.salesRepository.findById(id);
+  async findById(id: string, companyId: string, branchId: string): Promise<SaleEvent | null> {
+    return this.salesRepository.findById(id, companyId, branchId);
   }
 
-  async create(payload: {
-    id: string;
-    companyId: string;
-    branchId: string;
-    amount: number;
-    currency: string;
-    createdAt: string;
-  }): Promise<SaleEvent> {
-    const event: SaleEvent = {
-      id: payload.id,
-      companyId: payload.companyId,
-      branchId: payload.branchId,
-      amount: payload.amount,
-      currency: payload.currency,
-      status: 'pending',
-      createdAt: payload.createdAt,
-    };
-
-    const saved = await this.salesRepository.create(event);
-
-    await this.prisma.syncOutbox.create({
-      data: {
-        entityType: 'sale',
-        entityId: saved.id,
-        eventType: 'sale.created',
-        payload: JSON.parse(JSON.stringify(saved)),
+  async create(
+    payload: Omit<CreateSaleInput, 'companyId' | 'branchId' | 'customerName'> & {
+      customerName?: string;
+    },
+    scope: { companyId: string; branchId: string },
+    actorUserId: string,
+    priceOverrideApprovedById?: string,
+  ): Promise<SaleEvent> {
+    return this.salesRepository.create(
+      {
+        ...payload,
+        ...scope,
+        customerName: payload.customerName?.trim() || 'Client comptoir',
       },
-    });
-
-    return saved;
+      actorUserId,
+      priceOverrideApprovedById,
+    );
   }
 
-  async update(id: string, payload: Partial<SaleEvent>): Promise<SaleEvent | null> {
-    return this.salesRepository.update(id, payload);
+  async update(
+    id: string,
+    companyId: string,
+    branchId: string,
+    status: SaleEvent['status'],
+    actorUserId: string,
+  ): Promise<SaleEvent | null> {
+    return this.salesRepository.update(id, companyId, branchId, status, actorUserId);
   }
 
-  async remove(id: string): Promise<boolean> {
-    return this.salesRepository.remove(id);
+  async remove(
+    id: string,
+    companyId: string,
+    branchId: string,
+    actorUserId: string,
+  ): Promise<boolean> {
+    return this.salesRepository.remove(id, companyId, branchId, actorUserId);
+  }
+
+  async refund(
+    id: string,
+    companyId: string,
+    branchId: string,
+    actorUserId: string,
+    reason: string,
+  ): Promise<SaleEvent> {
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      throw new BadRequestException('Le motif du remboursement est obligatoire.');
+    }
+    return this.salesRepository.refund(id, companyId, branchId, actorUserId, trimmedReason);
   }
 }

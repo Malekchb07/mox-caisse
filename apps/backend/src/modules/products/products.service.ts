@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
 import { unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
@@ -14,6 +14,7 @@ const productSelect = {
   barcode: true,
   category: true,
   stock: true,
+  lowStockThreshold: true,
   imageUrl: true,
 } satisfies Prisma.ProductSelect;
 
@@ -31,11 +32,31 @@ export class ProductsService {
     });
   }
 
-  async create(companyId: string, payload: CreateProductDto): Promise<ProductRecord> {
+  async create(
+    companyId: string,
+    userId: string,
+    payload: CreateProductDto,
+  ): Promise<ProductRecord> {
     try {
-      return await this.prisma.product.create({
-        data: { ...payload, companyId },
-        select: productSelect,
+      return await this.prisma.$transaction(async (tx) => {
+        const product = await tx.product.create({
+          data: { ...payload, companyId },
+          select: productSelect,
+        });
+        if (payload.stock !== undefined && payload.stock !== null) {
+          await tx.stockMovement.create({
+            data: {
+              companyId,
+              productId: product.id,
+              productName: product.name,
+              quantityDelta: payload.stock,
+              reason: StockMovementReason.entry,
+              note: 'Stock initial à la création du produit',
+              userId,
+            },
+          });
+        }
+        return product;
       });
     } catch (error) {
       if (this.isDuplicateBarcode(error)) {

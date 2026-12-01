@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SafeAreaView, ScrollView, StatusBar, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 
 import { Badge, EmptyState, FilterChips, type Tone } from '../../components/ui';
 import { useData } from '../../context/DataContext';
@@ -29,7 +37,8 @@ type Tab = (typeof TABS)[number];
 const LATE_AFTER_MIN = 15;
 
 export default function KitchenDisplayScreen() {
-  const { kitchenTickets, updateKitchenTicketStatus } = useData();
+  const { kitchenTickets, hospitalityError, refreshHospitality, updateKitchenTicketStatus } =
+    useData();
   const [tab, setTab] = useState<Tab>('En cours');
   const [now, setNow] = useState(Date.now());
 
@@ -43,18 +52,36 @@ export default function KitchenDisplayScreen() {
     () =>
       kitchenTickets
         .filter((t) => t.status !== 'ready')
-        .sort((a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime()),
+        .sort(
+          (a, b) => new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime(),
+        ),
     [kitchenTickets],
   );
-  const ready = useMemo(() => kitchenTickets.filter((t) => t.status === 'ready').slice().reverse(), [kitchenTickets]);
+  const ready = useMemo(
+    () =>
+      kitchenTickets
+        .filter((t) => t.status === 'ready')
+        .slice()
+        .reverse(),
+    [kitchenTickets],
+  );
   const list = tab === 'En cours' ? open : ready;
 
-  const minutesSince = (iso?: string) => (iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000)) : null);
+  const minutesSince = (iso?: string) =>
+    iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000)) : null;
 
   return (
     <SafeAreaView style={s.container}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+        {hospitalityError ? (
+          <View style={[s.card, { marginBottom: 12 }]}>
+            <Text style={{ color: colors.danger }}>{hospitalityError}</Text>
+            <TouchableOpacity onPress={() => void refreshHospitality()} style={{ marginTop: 8 }}>
+              <Text style={{ color: colors.primary, fontWeight: '700' }}>Réessayer</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={s.card}>
           <Text style={s.eyebrow}>Cuisine</Text>
           <Text style={s.title}>Tickets</Text>
@@ -68,7 +95,11 @@ export default function KitchenDisplayScreen() {
         </View>
 
         {list.length === 0 ? (
-          <EmptyState text={tab === 'En cours' ? 'Aucun ticket cuisine pour le moment.' : 'Aucun ticket prêt.'} />
+          <EmptyState
+            text={
+              tab === 'En cours' ? 'Aucun ticket cuisine pour le moment.' : 'Aucun ticket prêt.'
+            }
+          />
         ) : (
           list.map((ticket) => {
             const following = nextStatus[ticket.status];
@@ -77,33 +108,80 @@ export default function KitchenDisplayScreen() {
             return (
               <View
                 key={ticket.id}
-                style={[s.card, { marginTop: 16 }, late ? { borderWidth: 2, borderColor: colors.danger } : null]}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <Text style={{ fontWeight: '800', fontSize: 18, color: colors.textPrimary }}>{ticket.tableLabel}</Text>
+                style={[
+                  s.card,
+                  { marginTop: 16 },
+                  late ? { borderWidth: 2, borderColor: colors.danger } : null,
+                ]}
+              >
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ fontWeight: '800', fontSize: 18, color: colors.textPrimary }}>
+                    {ticket.tableLabel}
+                  </Text>
                   {waited !== null ? (
-                    <Text style={{ fontWeight: '700', color: late ? colors.danger : colors.textSecondary }}>{waited} min</Text>
+                    <Text
+                      style={{
+                        fontWeight: '700',
+                        color: late ? colors.danger : colors.textSecondary,
+                      }}
+                    >
+                      {waited} min
+                    </Text>
                   ) : null}
                 </View>
                 <View style={{ marginTop: 6 }}>
-                  <Badge label={statusLabel[ticket.status]} kind={late ? 'danger' : statusTone[ticket.status]} />
+                  <Badge
+                    label={statusLabel[ticket.status]}
+                    kind={late ? 'danger' : statusTone[ticket.status]}
+                  />
                 </View>
                 {ticket.items.map((item) => (
                   <Text
-                    key={`${ticket.id}-${item.productId}`}
-                    style={{ marginTop: 6, color: colors.textPrimary, fontSize: 16 }}>
-                    {item.qty} × {item.name}
+                    key={item.id}
+                    style={{ marginTop: 6, color: colors.textPrimary, fontSize: 16 }}
+                  >
+                    {item.quantity} × {item.productName}
                   </Text>
                 ))}
                 {following ? (
                   <TouchableOpacity
                     style={[s.primaryButton, { marginTop: 12 }]}
-                    onPress={() => updateKitchenTicketStatus(ticket.id, following)}>
-                    <Text style={s.primaryButtonText}>{following === 'preparing' ? 'Commencer' : 'Marquer prêt'}</Text>
+                    onPress={() =>
+                      void updateKitchenTicketStatus(ticket.id, following).catch((error: unknown) =>
+                        Alert.alert(
+                          'Transition impossible',
+                          error instanceof Error
+                            ? error.message
+                            : 'Impossible de mettre à jour le ticket.',
+                        ),
+                      )
+                    }
+                  >
+                    <Text style={s.primaryButtonText}>
+                      {following === 'preparing' ? 'Commencer' : 'Marquer prêt'}
+                    </Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity
                     style={[s.secondaryButton, { marginTop: 12 }]}
-                    onPress={() => updateKitchenTicketStatus(ticket.id, 'preparing')}>
+                    onPress={() =>
+                      void updateKitchenTicketStatus(ticket.id, 'preparing').catch(
+                        (error: unknown) =>
+                          Alert.alert(
+                            'Transition impossible',
+                            error instanceof Error
+                              ? error.message
+                              : 'Impossible de mettre à jour le ticket.',
+                          ),
+                      )
+                    }
+                  >
                     <Text style={s.secondaryButtonText}>Remettre en préparation</Text>
                   </TouchableOpacity>
                 )}

@@ -1,31 +1,88 @@
-import { createSale } from '../../lib/api';
+import {
+  ApiRequestError,
+  confirmOfflineSaleWithSnapshot,
+  createSale,
+  toSaleRecord,
+} from '../../lib/api';
+import type { CreateSalePayload } from '../../lib/api';
 import type { SaleRecord } from '../types/index';
 
 type Token = Parameters<typeof createSale>[1];
 
+export type SyncSaleResult = {
+  sale: SaleRecord | null;
+  retryable: boolean;
+  priceConflict: boolean;
+  error: string | null;
+};
+
+export function createSaleId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
 /**
- * Envoie une vente au backend. Ne lève jamais d'erreur : renvoie `false` si l'envoi échoue
- * (backend pas prêt, hors-ligne...) afin que la vente reste enregistrée localement
- * avec `synced: false` et puisse être renvoyée plus tard depuis Réglages.
+ * Envoie une vente et distingue les erreurs métier des indisponibilités temporaires.
  */
 export async function syncSale(
   sale: SaleRecord,
-  ctx: { companyId: string; branchId: string; token: Token },
-): Promise<boolean> {
+  ctx: { token: Token; approveSnapshotPrice?: boolean },
+): Promise<SyncSaleResult> {
+  const items = sale.items.flatMap(({ productId, qty, name, price }) =>
+    productId === null
+      ? []
+      : [
+          {
+            productId,
+            quantity: qty,
+            expectedProductName: name,
+            expectedUnitPrice: price,
+          },
+        ],
+  );
+  if (items.length !== sale.items.length) {
+    return {
+      sale: null,
+      retryable: false,
+      priceConflict: false,
+      error: 'Une ligne du ticket ne référence plus de produit valide.',
+    };
+  }
+
   try {
-    await createSale(
-      {
-        id: String(sale.id),
-        companyId: ctx.companyId,
-        branchId: ctx.branchId,
-        amount: sale.total,
-        currency: 'TND',
-        createdAt: sale.date,
-      },
-      ctx.token,
-    );
-    return true;
-  } catch {
-    return false;
+    const payload: CreateSalePayload = {
+      id: sale.id,
+      customerName: sale.customer,
+      customerId: sale.clientId,
+      discount: sale.discount ?? 0,
+      paymentMethod:
+        sale.paymentMethod === 'Cash' ? 'cash' : sale.paymentMethod === 'Carte' ? 'card' : 'mobile',
+      amountReceived: sale.amountReceived,
+      createdAt: sale.date,
+      items,
+    };
+    const saved = ctx.approveSnapshotPrice
+      ? await confirmOfflineSaleWithSnapshot(payload, ctx.token)
+      : await createSale(payload, ctx.token);
+    return {
+      sale: toSaleRecord(saved, sale),
+      retryable: false,
+      priceConflict: false,
+      error: null,
+    };
+  } catch (error) {
+    const priceConflict =
+      error instanceof ApiRequestError && error.code === 'SALE_CATALOG_CONFLICT';
+    const retryable =
+      !(error instanceof ApiRequestError) ||
+      error.status === 408 ||
+      error.status === 429 ||
+      error.status === 401 ||
+      error.status >= 500;
+    return {
+      sale: null,
+      retryable,
+      priceConflict,
+      error: error instanceof Error ? error.message : 'Échec de l’enregistrement de la vente.',
+    };
   }
 }

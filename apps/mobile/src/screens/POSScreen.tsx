@@ -25,7 +25,7 @@ import { colors, sharedStyles as s } from '../theme/styles';
 import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
 import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
 import { getProductImageUrl } from '../../lib/api';
-import { syncSale } from '../utils/sales';
+import { createSaleId } from '../utils/sales';
 
 const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
 const QUICK_CASH = [10, 20, 50, 100];
@@ -93,7 +93,10 @@ export default function POSScreen() {
   );
 
   const todaySales = useMemo(
-    () => sales.filter((sale) => isToday(sale.date) && sale.status !== 'refunded'),
+    () =>
+      sales.filter(
+        (sale) => isToday(sale.date) && sale.status !== 'refunded' && sale.status !== 'cancelled',
+      ),
     [sales],
   );
   const pendingSales = useMemo(() => sales.filter((sale) => sale.synced === false).length, [sales]);
@@ -184,7 +187,7 @@ export default function POSScreen() {
     setSubmitting(true);
     const now = new Date();
     const sale: SaleRecord = {
-      id: now.getTime(),
+      id: createSaleId(),
       customer: client?.name ?? 'Client comptoir',
       clientId: client?.id,
       items: cart.map((item) => ({
@@ -206,15 +209,24 @@ export default function POSScreen() {
     };
 
     try {
-      sale.synced = await syncSale(sale, {
-        companyId: workspace.company.id,
-        branchId: workspace.branch.id,
-        token,
-      });
-      addSale(sale);
+      const savedSale = await addSale(sale);
       resetSale();
       setCartOpen(false);
-      setLastSale(sale);
+      setLastSale(savedSale);
+      if (!savedSale.synced) {
+        Alert.alert(
+          savedSale.priceConflict ? 'Vérification requise' : 'Vente enregistrée hors ligne',
+          savedSale.syncError ??
+            'La vente est conservée sur cet appareil et sera synchronisée dès que possible.',
+        );
+      }
+    } catch (error) {
+      Alert.alert(
+        'Vente non enregistrée',
+        error instanceof Error
+          ? error.message
+          : 'La vente n’a pas pu être enregistrée sur cet appareil. Le panier est conservé.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -662,7 +674,7 @@ export default function POSScreen() {
                 <View key={`row-${rowIndex}`} style={{ flexDirection: 'row' }}>
                   {row.map((product) => {
                     const outOfStock = typeof product.stock === 'number' && product.stock <= 0;
-                    const lowStock = isLowStock(product.stock);
+                    const lowStock = isLowStock(product.stock, product.lowStockThreshold);
                     const imageUri = getProductImageUrl(product.imageUrl);
                     return (
                       <View

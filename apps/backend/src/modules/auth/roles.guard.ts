@@ -1,4 +1,10 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import jwt from 'jsonwebtoken';
 
@@ -24,7 +30,7 @@ export class RolesGuard implements CanActivate {
 
     const hasAccess = requiredRoles.some((role) => payload.roles.includes(role));
     if (!hasAccess) {
-      throw new UnauthorizedException('Insufficient role permissions for this action');
+      throw new ForbiddenException('Insufficient role permissions for this action');
     }
 
     request.user = payload;

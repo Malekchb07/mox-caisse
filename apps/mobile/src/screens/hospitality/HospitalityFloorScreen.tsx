@@ -12,34 +12,56 @@ import { BUSINESS_TYPE_LABELS } from '@caisse/types';
 
 import ReceiptModal from '../../components/ReceiptModal';
 import { Badge, Chip, FilterChips, Line, QtyStepper } from '../../components/ui';
-import { useAuth, useWorkspace } from '../../context/AuthContext';
+import { useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import type { CartItem, PaymentMethod, Product, SaleRecord } from '../../types';
+import type { PaymentMethod, Product, SaleRecord } from '../../types';
 import { formatTND, round3 } from '../../utils/format';
-import { syncSale } from '../../utils/sales';
 
 const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
 
-/** `sent` = quantité déjà envoyée en cuisine pour cette ligne. */
-type OrderLine = CartItem & { sent: number };
+type OrderLine = {
+  id: string;
+  productId: number | null;
+  name: string;
+  price: number;
+  qty: number;
+  sent: number;
+};
 
 export default function HospitalityFloorScreen() {
   const workspace = useWorkspace();
-  const { token } = useAuth();
-  const { products, tables, occupyTable, freeTable, addSale, sendKitchenTicket } = useData();
+  const {
+    products,
+    tables,
+    hospitalityLoading,
+    hospitalityError,
+    refreshHospitality,
+    updateHospitalityOrderItems,
+    cancelHospitalityOrder,
+    closeHospitalityOrder,
+    sendKitchenTicket,
+  } = useData();
 
-  const [activeId, setActiveId] = useState<number | null>(null);
-  const [orders, setOrders] = useState<Record<number, OrderLine[]>>({});
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('Cash');
   const [category, setCategory] = useState('Tous');
   const [submitting, setSubmitting] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [receipt, setReceipt] = useState<SaleRecord | null>(null);
 
   const activeTable = tables.find((t) => t.id === activeId) ?? null;
   const lines = useMemo(
-    () => (activeTable ? (orders[activeTable.id] ?? []) : []),
-    [activeTable, orders],
+    () =>
+      activeTable?.activeOrder?.items.map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        name: item.productName,
+        price: item.unitPrice,
+        qty: item.quantity,
+        sent: item.sentQuantity,
+      })) ?? [],
+    [activeTable],
   );
   const total = useMemo(() => round3(lines.reduce((sum, l) => sum + l.price * l.qty, 0)), [lines]);
   const unsentCount = lines.reduce((sum, l) => sum + (l.qty - l.sent), 0);
@@ -53,22 +75,47 @@ export default function HospitalityFloorScreen() {
   );
   const menu = category === 'Tous' ? products : products.filter((p) => p.category === category);
 
-  const freeCount = tables.filter((t) => t.status === 'free').length;
+  const freeCount = tables.filter((table) => !table.activeOrder).length;
 
-  const updateLines = (tableId: number, updater: (current: OrderLine[]) => OrderLine[]) =>
-    setOrders((prev) => ({ ...prev, [tableId]: updater(prev[tableId] ?? []) }));
+  const persistLines = async (tableId: string, updatedLines: OrderLine[]) => {
+    if (updating) return;
+    setUpdating(true);
+    try {
+      await updateHospitalityOrderItems(
+        tableId,
+        updatedLines.flatMap((line) =>
+          line.productId === null ? [] : [{ productId: line.productId, quantity: line.qty }],
+        ),
+      );
+    } catch (error) {
+      Alert.alert(
+        'Commande non mise à jour',
+        error instanceof Error ? error.message : 'Impossible d’enregistrer la commande.',
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
 
-  const selectTable = (id: number) => setActiveId((current) => (current === id ? null : id));
+  const selectTable = (id: string) => setActiveId((current) => (current === id ? null : id));
 
   const addToTicket = (product: Product) => {
     if (!activeTable) return;
-    // La table n'est marquée occupée qu'à la première commande, pas au simple clic.
-    if (activeTable.status === 'free') occupyTable(activeTable.id);
-    updateLines(activeTable.id, (current) => {
-      const existing = current.find((l) => l.id === product.id);
-      if (existing) return current.map((l) => (l.id === product.id ? { ...l, qty: l.qty + 1 } : l));
-      return [...current, { ...product, qty: 1, sent: 0 }];
-    });
+    const existing = lines.find((line) => line.productId === product.id);
+    const updatedLines = existing
+      ? lines.map((line) => (line.productId === product.id ? { ...line, qty: line.qty + 1 } : line))
+      : [
+          ...lines,
+          {
+            id: `new-${product.id}`,
+            productId: product.id,
+            name: product.name,
+            price: product.price,
+            qty: 1,
+            sent: 0,
+          },
+        ];
+    void persistLines(activeTable.id, updatedLines);
   };
 
   const changeQty = (line: OrderLine, delta: number) => {
@@ -81,72 +128,66 @@ export default function HospitalityFloorScreen() {
       );
       return;
     }
-    updateLines(activeTable.id, (current) =>
+    const updatedLines =
       next <= 0
-        ? current.filter((l) => l.id !== line.id)
-        : current.map((l) => (l.id === line.id ? { ...l, qty: next } : l)),
-    );
+        ? lines.filter((currentLine) => currentLine.id !== line.id)
+        : lines.map((currentLine) =>
+            currentLine.id === line.id ? { ...currentLine, qty: next } : currentLine,
+          );
+    void persistLines(activeTable.id, updatedLines);
   };
 
-  const sendToKitchen = () => {
-    if (!activeTable || unsentCount === 0) return;
-    const items = lines
-      .filter((l) => l.qty > l.sent)
-      .map((l) => ({ productId: l.id, name: l.name, price: l.price, qty: l.qty - l.sent }));
-    sendKitchenTicket(activeTable.label, items);
-    updateLines(activeTable.id, (current) => current.map((l) => ({ ...l, sent: l.qty })));
-    Alert.alert('Cuisine', `Commande envoyée pour ${activeTable.label}.`);
+  const sendToKitchen = async () => {
+    if (!activeTable?.activeOrder || unsentCount === 0) return;
+    try {
+      await sendKitchenTicket(activeTable.activeOrder.id);
+      Alert.alert('Cuisine', `Commande envoyée pour ${activeTable.label}.`);
+    } catch (error) {
+      Alert.alert(
+        'Envoi impossible',
+        error instanceof Error ? error.message : 'Impossible d’envoyer la commande en cuisine.',
+      );
+    }
   };
 
-  const releaseEmptyTable = () => {
-    if (!activeTable) return;
-    freeTable(activeTable.id);
-    setOrders((prev) => {
-      const next = { ...prev };
-      delete next[activeTable.id];
-      return next;
-    });
-    setActiveId(null);
+  const releaseEmptyTable = async () => {
+    if (!activeTable?.activeOrder) return;
+    try {
+      await cancelHospitalityOrder(activeTable.activeOrder.id);
+      setActiveId(null);
+    } catch (error) {
+      Alert.alert(
+        'Libération impossible',
+        error instanceof Error ? error.message : 'Impossible de libérer la table.',
+      );
+    }
   };
 
   const doClose = async () => {
-    if (!activeTable || !lines.length || submitting) return;
+    if (!activeTable?.activeOrder || !lines.length || submitting) return;
     setSubmitting(true);
     try {
-      const now = new Date();
-      const sale: SaleRecord = {
-        id: now.getTime(),
-        customer: activeTable.label,
-        items: lines.map((l) => ({ productId: l.id, name: l.name, price: l.price, qty: l.qty })),
-        subtotal: total,
-        total,
-        paymentMethod: method,
-        date: now.toISOString(),
-        time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        status: 'completed',
-        synced: false,
-      };
-      sale.synced = await syncSale(sale, {
-        companyId: workspace.company.id,
-        branchId: workspace.branch.id,
-        token,
-      });
-      addSale(sale);
-      freeTable(activeTable.id);
-      setOrders((prev) => {
-        const next = { ...prev };
-        delete next[activeTable.id];
-        return next;
-      });
+      const savedSale = await closeHospitalityOrder(
+        activeTable.activeOrder.id,
+        method === 'Cash' ? 'cash' : method === 'Carte' ? 'card' : 'mobile',
+      );
       setActiveId(null);
       setMethod('Cash');
-      setReceipt(sale);
+      setReceipt(savedSale);
+    } catch (error) {
+      Alert.alert(
+        'Encaissement impossible',
+        error instanceof Error
+          ? error.message
+          : 'La vente n’a pas été enregistrée. La commande reste ouverte.',
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
   const closeTable = () => {
+    if (!activeTable?.activeOrder) return;
     if (unsentCount > 0) {
       Alert.alert(
         'Articles non envoyés',
@@ -183,16 +224,28 @@ export default function HospitalityFloorScreen() {
           </Text>
         </View>
 
+        {hospitalityError ? (
+          <View style={[s.card, { marginTop: 12 }]}>
+            <Text style={{ color: colors.danger }}>{hospitalityError}</Text>
+            <TouchableOpacity onPress={() => void refreshHospitality()} style={{ marginTop: 8 }}>
+              <Text style={{ color: colors.primary, fontWeight: '700' }}>Réessayer</Text>
+            </TouchableOpacity>
+          </View>
+        ) : hospitalityLoading && tables.length === 0 ? (
+          <Text style={[s.subtitle, { marginTop: 16 }]}>Chargement du plan de salle…</Text>
+        ) : null}
+
         <View style={[s.card, { marginTop: 16 }]}>
           <Text style={s.sectionTitle}>Plan de salle</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {tables.map((table) => {
               const selected = activeId === table.id;
-              const occupied = table.status === 'occupied';
-              const tableTotal = (orders[table.id] ?? []).reduce(
-                (sum, l) => sum + l.price * l.qty,
-                0,
-              );
+              const occupied = table.activeOrder !== null;
+              const tableTotal =
+                table.activeOrder?.items.reduce(
+                  (sum, item) => sum + item.unitPrice * item.quantity,
+                  0,
+                ) ?? 0;
               return (
                 <TouchableOpacity
                   key={table.id}
@@ -227,6 +280,9 @@ export default function HospitalityFloorScreen() {
               );
             })}
           </View>
+          {tables.length === 0 && !hospitalityLoading && !hospitalityError ? (
+            <Text style={[s.subtitle, { marginTop: 8 }]}>Aucune table configurée.</Text>
+          ) : null}
         </View>
 
         {activeTable ? (
@@ -240,6 +296,7 @@ export default function HospitalityFloorScreen() {
                 <TouchableOpacity
                   key={product.id}
                   onPress={() => addToTicket(product)}
+                  disabled={updating}
                   style={{
                     flexDirection: 'row',
                     justifyContent: 'space-between',
@@ -256,7 +313,10 @@ export default function HospitalityFloorScreen() {
               ))}
             </View>
 
-            <View style={[s.card, { marginTop: 16 }]}>
+            <View
+              pointerEvents={updating ? 'none' : 'auto'}
+              style={[s.card, { marginTop: 16, opacity: updating ? 0.6 : 1 }]}
+            >
               <Text style={s.sectionTitle}>Ticket {activeTable.label}</Text>
               {lines.length === 0 ? (
                 <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>
@@ -313,7 +373,7 @@ export default function HospitalityFloorScreen() {
             <TouchableOpacity
               style={[s.secondaryButton, { marginTop: 16, opacity: unsentCount ? 1 : 0.5 }]}
               onPress={sendToKitchen}
-              disabled={!unsentCount}
+              disabled={!unsentCount || updating || submitting}
             >
               <Text style={s.secondaryButtonText}>
                 {unsentCount ? `Envoyer en cuisine (${unsentCount})` : 'Tout est envoyé en cuisine'}
@@ -324,11 +384,11 @@ export default function HospitalityFloorScreen() {
               <TouchableOpacity
                 style={[s.primaryButton, { marginTop: 10, opacity: submitting ? 0.5 : 1 }]}
                 onPress={closeTable}
-                disabled={submitting}
+                disabled={submitting || updating}
               >
                 <Text style={s.primaryButtonText}>Encaisser {formatTND(total)} et libérer</Text>
               </TouchableOpacity>
-            ) : activeTable.status === 'occupied' ? (
+            ) : activeTable.activeOrder ? (
               <TouchableOpacity
                 style={[s.primaryButton, { marginTop: 10 }]}
                 onPress={releaseEmptyTable}

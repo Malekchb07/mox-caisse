@@ -1,7 +1,15 @@
 import Constants from 'expo-constants';
-import type { SessionWorkspace } from '@caisse/types';
+import type {
+  DiningTableEvent,
+  HospitalityOrderEvent,
+  KitchenTicketEvent,
+  SaleEvent,
+  SalePageEvent,
+  SessionWorkspace,
+} from '@caisse/types';
 
-import type { Product } from '../src/types';
+import type { StockMovementEvent } from '@caisse/types';
+import type { Client, PaymentMethod, Product, SaleRecord } from '../src/types';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
@@ -27,15 +35,111 @@ export type LoginResponse = {
   workspace: SessionWorkspace;
 };
 
-export type ProductPayload = Pick<Product, 'name' | 'price' | 'barcode' | 'category' | 'stock'>;
+export type ProductPayload = Pick<
+  Product,
+  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold'
+>;
+export type ProductUpdatePayload = Omit<ProductPayload, 'stock'>;
+export type StockMovement = StockMovementEvent;
+export type StockAdjustmentPayload = {
+  quantity: number;
+  reason: 'entry' | 'correction';
+  expectedStock: number | null;
+  note?: string;
+};
+export type DiningTable = DiningTableEvent;
+export type HospitalityOrder = HospitalityOrderEvent;
+export type KitchenTicket = KitchenTicketEvent;
 
-async function readApiError(response: Response, fallback: string): Promise<Error> {
-  const body = await response.json().catch(() => null);
-  const message =
-    body && typeof body === 'object' && 'message' in body
-      ? body.message
-      : await response.text().catch(() => '');
-  return new Error(typeof message === 'string' && message ? message : fallback);
+export type CreateSalePayload = {
+  id: string;
+  customerName: string;
+  customerId?: number;
+  discount: number;
+  paymentMethod: 'cash' | 'card' | 'mobile';
+  amountReceived?: number;
+  createdAt: string;
+  items: Array<{
+    productId: number;
+    quantity: number;
+    expectedProductName: string;
+    expectedUnitPrice: number;
+  }>;
+};
+
+export type SaleCatalogConflict = {
+  productId: number;
+  expectedProductName?: string;
+  expectedUnitPrice?: number;
+  currentProductName?: string;
+  currentUnitPrice?: number;
+  reason: 'product_deleted' | 'catalog_changed';
+};
+
+export type SaleResponse = {
+  id: string;
+  companyId: string;
+  branchId: string;
+  customerName: string;
+  customerId?: number | null;
+  subtotal: number;
+  discount: number;
+  amount: number;
+  currency: string;
+  paymentMethod: 'cash' | 'card' | 'mobile';
+  amountReceived?: number | null;
+  change?: number | null;
+  status: 'pending' | 'completed' | 'cancelled';
+  refund?: {
+    amount: number;
+    reason: string;
+    userId: string;
+    createdAt: string;
+  };
+  createdAt: string;
+  items: Array<{
+    productId: number | null;
+    productName: string;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }>;
+};
+
+export type ClientPayload = Pick<Client, 'name' | 'phone' | 'email'>;
+
+type ClientResponse = Omit<Client, 'phone' | 'email'> & {
+  phone: string | null;
+  email: string | null;
+};
+
+export class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly conflicts?: SaleCatalogConflict[],
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+  }
+}
+
+async function readApiError(response: Response, fallback: string): Promise<ApiRequestError> {
+  const body: unknown = await response.json().catch(() => null);
+  const details = body && typeof body === 'object' ? (body as Record<string, unknown>) : undefined;
+  const rawMessage = details?.message;
+  const message = Array.isArray(rawMessage)
+    ? rawMessage.join(', ')
+    : typeof rawMessage === 'string'
+      ? rawMessage
+      : fallback;
+  return new ApiRequestError(
+    message || fallback,
+    response.status,
+    typeof details?.code === 'string' ? details.code : undefined,
+    Array.isArray(details?.conflicts) ? (details.conflicts as SaleCatalogConflict[]) : undefined,
+  );
 }
 
 export async function getProducts(token: string): Promise<Product[]> {
@@ -45,6 +149,47 @@ export async function getProducts(token: string): Promise<Product[]> {
   });
   if (!response.ok) throw await readApiError(response, 'Impossible de charger les produits.');
   return response.json() as Promise<Product[]>;
+}
+
+export async function getInventoryAlerts(token: string): Promise<Product[]> {
+  const response = await fetchApi('/inventory/alerts', {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  if (!response.ok)
+    throw await readApiError(response, 'Impossible de charger les alertes de stock.');
+  return response.json() as Promise<Product[]>;
+}
+
+export async function getStockMovements(
+  token: string,
+  productId?: number,
+): Promise<StockMovement[]> {
+  const query = productId === undefined ? '' : `?productId=${encodeURIComponent(productId)}`;
+  const response = await fetchApi(`/inventory/movements${query}`, {
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  if (!response.ok)
+    throw await readApiError(response, 'Impossible de charger l’historique de stock.');
+  return response.json() as Promise<StockMovement[]>;
+}
+
+export async function adjustProductStock(
+  productId: number,
+  payload: StockAdjustmentPayload,
+  token: string,
+): Promise<Product> {
+  const response = await fetchApi(`/inventory/products/${productId}/adjustments`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + token,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de mettre à jour le stock.');
+  return response.json() as Promise<Product>;
 }
 
 export async function createProduct(payload: ProductPayload, token: string): Promise<Product> {
@@ -62,7 +207,7 @@ export async function createProduct(payload: ProductPayload, token: string): Pro
 
 export async function updateProduct(
   id: number,
-  payload: ProductPayload,
+  payload: ProductUpdatePayload,
   token: string,
 ): Promise<Product> {
   const response = await fetchApi(`/products/${id}`, {
@@ -156,8 +301,209 @@ export async function loginToBackend(
   return response.json() as Promise<LoginResponse>;
 }
 
-export async function createSale(payload: unknown, token: string) {
-  const response = await fetchApi('/sales', {
+export async function getSales(token: string): Promise<SaleResponse[]> {
+  const allSales: SaleResponse[] = [];
+  let page = 1;
+  let totalPages = 1;
+  do {
+    const response = await fetchApi(`/sales?page=${page}&pageSize=100`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw await readApiError(response, 'Impossible de charger les ventes.');
+    const result = (await response.json()) as SalePageEvent;
+    allSales.push(...result.items);
+    totalPages = result.totalPages;
+    page += 1;
+  } while (page <= totalPages);
+  return allSales;
+}
+
+export async function getDiningTables(token: string): Promise<DiningTable[]> {
+  const response = await fetchApi('/hospitality/tables', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de charger les tables.');
+  return response.json() as Promise<DiningTable[]>;
+}
+
+export async function getKitchenTickets(token: string): Promise<KitchenTicket[]> {
+  const response = await fetchApi('/hospitality/kitchen-tickets', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok)
+    throw await readApiError(response, 'Impossible de charger les tickets cuisine.');
+  return response.json() as Promise<KitchenTicket[]>;
+}
+
+export async function openHospitalityOrder(
+  tableId: string,
+  token: string,
+): Promise<HospitalityOrder> {
+  const response = await fetchApi(`/hospitality/tables/${encodeURIComponent(tableId)}/orders`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible d’ouvrir la commande.');
+  return response.json() as Promise<HospitalityOrder>;
+}
+
+export async function updateHospitalityOrderItems(
+  orderId: string,
+  items: Array<{ productId: number; quantity: number }>,
+  token: string,
+): Promise<HospitalityOrder> {
+  const response = await fetchApi(`/hospitality/orders/${encodeURIComponent(orderId)}/items`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de modifier la commande.');
+  return response.json() as Promise<HospitalityOrder>;
+}
+
+export async function sendHospitalityOrderToKitchen(
+  orderId: string,
+  token: string,
+): Promise<KitchenTicket> {
+  const response = await fetchApi(
+    `/hospitality/orders/${encodeURIComponent(orderId)}/kitchen-tickets`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (!response.ok)
+    throw await readApiError(response, 'Impossible d’envoyer le ticket en cuisine.');
+  return response.json() as Promise<KitchenTicket>;
+}
+
+export async function cancelHospitalityOrder(orderId: string, token: string): Promise<void> {
+  const response = await fetchApi(`/hospitality/orders/${encodeURIComponent(orderId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de libérer la table.');
+}
+
+export async function updateKitchenTicket(
+  ticketId: string,
+  status: 'preparing' | 'ready',
+  token: string,
+): Promise<KitchenTicket> {
+  const response = await fetchApi(`/hospitality/kitchen-tickets/${encodeURIComponent(ticketId)}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de modifier le ticket cuisine.');
+  return response.json() as Promise<KitchenTicket>;
+}
+
+export async function closeHospitalityOrder(
+  orderId: string,
+  paymentMethod: 'cash' | 'card' | 'mobile',
+  token: string,
+): Promise<SaleEvent> {
+  const response = await fetchApi(`/hospitality/orders/${encodeURIComponent(orderId)}/close`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentMethod }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible d’encaisser la commande.');
+  return response.json() as Promise<SaleEvent>;
+}
+
+export async function refundSale(id: string, reason: string, token: string): Promise<SaleResponse> {
+  const response = await fetchApi(`/sales/${encodeURIComponent(id)}/refunds`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ reason }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de rembourser la vente.');
+  return response.json() as Promise<SaleResponse>;
+}
+
+export async function getClients(token: string): Promise<Client[]> {
+  const response = await fetchApi('/customers', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de charger les clients.');
+  const clients = (await response.json()) as ClientResponse[];
+  return clients.map((client) => ({
+    ...client,
+    phone: client.phone ?? undefined,
+    email: client.email ?? undefined,
+  }));
+}
+
+export async function createClient(payload: ClientPayload, token: string): Promise<Client> {
+  const response = await fetchApi('/customers', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible d’enregistrer le client.');
+  const client = (await response.json()) as ClientResponse;
+  return { ...client, phone: client.phone ?? undefined, email: client.email ?? undefined };
+}
+
+export async function updateClient(
+  id: number,
+  payload: ClientPayload,
+  token: string,
+): Promise<Client> {
+  const response = await fetchApi(`/customers/${id}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ...payload,
+      phone: payload.phone ?? null,
+      email: payload.email ?? null,
+    }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de modifier le client.');
+  const client = (await response.json()) as ClientResponse;
+  return { ...client, phone: client.phone ?? undefined, email: client.email ?? undefined };
+}
+
+export async function deleteClient(id: number, token: string): Promise<void> {
+  const response = await fetchApi(`/customers/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de supprimer le client.');
+}
+
+export async function createSale(payload: CreateSalePayload, token: string): Promise<SaleResponse> {
+  return postSale('/sales', payload, token);
+}
+
+export async function confirmOfflineSaleWithSnapshot(
+  payload: CreateSalePayload,
+  token: string,
+): Promise<SaleResponse> {
+  return postSale('/sales/offline/confirm', payload, token);
+}
+
+async function postSale(
+  path: string,
+  payload: CreateSalePayload,
+  token: string,
+): Promise<SaleResponse> {
+  const response = await fetchApi(path, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -167,9 +513,40 @@ export async function createSale(payload: unknown, token: string) {
   });
 
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(message || 'Unable to create sale');
+    throw await readApiError(response, 'Impossible d’enregistrer la vente.');
   }
 
-  return response.json();
+  return response.json() as Promise<SaleResponse>;
+}
+
+export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRecord {
+  const paymentMethod: PaymentMethod =
+    sale.paymentMethod === 'cash' ? 'Cash' : sale.paymentMethod === 'card' ? 'Carte' : 'Mobile';
+  const date = new Date(sale.createdAt);
+
+  return {
+    id: sale.id,
+    customer: sale.customerName,
+    clientId: sale.customerId ?? localSale?.clientId,
+    items: sale.items.map((item) => ({
+      productId: item.productId,
+      name: item.productName,
+      price: item.unitPrice,
+      qty: item.quantity,
+    })),
+    subtotal: sale.subtotal,
+    discount: sale.discount || undefined,
+    total: sale.amount,
+    paymentMethod,
+    amountReceived: sale.amountReceived ?? undefined,
+    change: sale.change ?? undefined,
+    date: sale.createdAt,
+    time: date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    status: sale.refund ? 'refunded' : sale.status,
+    refund: sale.refund,
+    synced: true,
+    syncState: 'synced',
+    syncError: undefined,
+    priceConflict: false,
+  };
 }

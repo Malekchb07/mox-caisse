@@ -2,9 +2,11 @@ import { createBrowserRouter } from 'react-router-dom';
 
 import { RequireAuth, RequireModule } from './auth/RequireAuth';
 import { DashboardPage } from './pages/DashboardPage';
+import { AdminPage } from './pages/AdminPage';
 import { KitchenPage } from './pages/KitchenPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosPage } from './pages/PosPage';
+import { OperationsPage } from './pages/OperationsPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SalesPage } from './pages/SalesPage';
 import { WireframePage } from './pages/WireframePage';
@@ -51,6 +53,22 @@ export const router = createBrowserRouter([
         <RequireModule module="sales.history">
           <SalesPage />
         </RequireModule>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/admin',
+    element: (
+      <RequireAuth>
+        <AdminPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/operations',
+    element: (
+      <RequireAuth>
+        <OperationsPage />
       </RequireAuth>
     ),
   },

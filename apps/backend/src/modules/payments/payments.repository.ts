@@ -77,7 +77,7 @@ export class PaymentsRepository {
     branchId: string;
     amount: number;
     method: 'cash' | 'card' | 'mobile';
-    status: 'pending' | 'approved' | 'rejected';
+    status: 'pending' | 'approved' | 'rejected' | 'refunded';
     createdAt: Date;
   }): PaymentEvent {
     return {

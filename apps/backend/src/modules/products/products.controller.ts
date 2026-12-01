@@ -30,7 +30,7 @@ const imageExtensions: Record<string, string> = {
   'image/webp': 'webp',
 };
 
-type AuthenticatedRequest = { user: { companyId: string } };
+type AuthenticatedRequest = { user: { companyId: string; id: string } };
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -48,7 +48,7 @@ export class ProductsController {
   @Roles('seller', 'manager', 'owner')
   @Post()
   create(@Req() request: AuthenticatedRequest, @Body() payload: CreateProductDto) {
-    return this.productsService.create(request.user.companyId, payload);
+    return this.productsService.create(request.user.companyId, request.user.id, payload);
   }
 
   @Roles('seller', 'manager', 'owner')

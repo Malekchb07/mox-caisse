@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
-import { getProducts, getSales, Product, Sale } from '../lib/api';
+import { getInventoryAlerts, getProducts, getSales, Product, Sale } from '../lib/api';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -28,6 +28,7 @@ export function DashboardPage() {
   const workspace = useWorkspace();
   const { token } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
+  const [stockAlerts, setStockAlerts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,9 +37,14 @@ export function DashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const [nextProducts, nextSales] = await Promise.all([getProducts(token), getSales(token)]);
+      const [nextProducts, nextSales, nextStockAlerts] = await Promise.all([
+        getProducts(token),
+        getSales(token),
+        getInventoryAlerts(token),
+      ]);
       setProducts(nextProducts);
       setSales(nextSales);
+      setStockAlerts(nextStockAlerts);
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -57,11 +63,11 @@ export function DashboardPage() {
   const todaySales = useMemo(() => {
     const today = startOfDay(new Date()).getTime();
     return sales.filter(
-      (sale) => new Date(sale.createdAt).getTime() >= today && sale.status !== 'cancelled',
+      (sale) => new Date(sale.createdAt).getTime() >= today && sale.status === 'completed',
     );
   }, [sales]);
   const todayRevenue = todaySales.reduce((total, sale) => total + sale.amount, 0);
-  const lowStock = products.filter((product) => product.stock !== null && product.stock <= 5);
+  const lowStock = stockAlerts;
   const week = useMemo(() => {
     const today = startOfDay(new Date());
     return Array.from({ length: 7 }, (_, index) => {
@@ -69,7 +75,7 @@ export function DashboardPage() {
       day.setDate(today.getDate() - (6 - index));
       const daySales = sales.filter((sale) => {
         const saleDate = startOfDay(new Date(sale.createdAt));
-        return saleDate.getTime() === day.getTime() && sale.status !== 'cancelled';
+        return saleDate.getTime() === day.getTime() && sale.status === 'completed';
       });
       return {
         label: new Intl.DateTimeFormat('fr-TN', { weekday: 'short' }).format(day),
@@ -116,7 +122,7 @@ export function DashboardPage() {
         <article className="metric-card">
           <span>Ventes aujourd’hui</span>
           <strong>{loading ? '—' : todaySales.length}</strong>
-          <small>Ventes non annulées</small>
+          <small>Ventes terminées, remboursements exclus</small>
           <span className="metric-icon violet-icon">▤</span>
         </article>
         <article className="metric-card">
@@ -226,7 +232,9 @@ export function DashboardPage() {
                         {sale.status === 'completed'
                           ? 'Terminée'
                           : sale.status === 'cancelled'
-                            ? 'Annulée'
+                            ? sale.refund
+                              ? 'Remboursée'
+                              : 'Annulée'
                             : 'En attente'}
                       </span>
                     </td>

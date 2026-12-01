@@ -16,7 +16,7 @@ const METHOD_FILTERS: Array<PaymentMethod | 'Tous'> = ['Tous', 'Cash', 'Carte', 
 
 export default function SalesHistoryScreen() {
   const navigation = useNavigation<Nav>();
-  const { sales } = useData();
+  const { sales, salesError, salesLoading, refreshSales } = useData();
   const [method, setMethod] = useState<(typeof METHOD_FILTERS)[number]>('Tous');
   const [period, setPeriod] = useState<Period>("Aujourd'hui");
   const [search, setSearch] = useState('');
@@ -26,18 +26,32 @@ export default function SalesHistoryScreen() {
     return sales
       .filter((sale) => inPeriod(sale.date, period))
       .filter((sale) => method === 'Tous' || sale.paymentMethod === method)
-      .filter((sale) => !q || sale.customer.toLowerCase().includes(q) || String(sale.id).includes(q))
+      .filter(
+        (sale) => !q || sale.customer.toLowerCase().includes(q) || String(sale.id).includes(q),
+      )
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [sales, method, period, search]);
 
   const totalFiltered = useMemo(
-    () => filtered.filter((sale) => sale.status !== 'refunded').reduce((sum, sale) => sum + sale.total, 0),
+    () =>
+      filtered
+        .filter((sale) => sale.status !== 'refunded' && sale.status !== 'cancelled')
+        .reduce((sum, sale) => sum + sale.total, 0),
     [filtered],
   );
 
   return (
     <SafeAreaView style={s.container}>
       <View style={{ padding: 16, paddingBottom: 0 }}>
+        {salesError ? (
+          <TouchableOpacity style={s.card} onPress={() => void refreshSales()}>
+            <Text style={{ color: colors.danger, fontWeight: '700' }}>{salesError}</Text>
+            <Text style={{ color: colors.primary, marginTop: 6 }}>Touchez pour réessayer</Text>
+          </TouchableOpacity>
+        ) : null}
+        {salesLoading ? (
+          <Text style={{ color: colors.textSecondary }}>Chargement des ventes…</Text>
+        ) : null}
         <TextInput
           style={s.input}
           placeholder="Rechercher (client, table, n° ticket)"
@@ -47,9 +61,23 @@ export default function SalesHistoryScreen() {
         />
         <FilterChips options={PERIODS} value={period} onChange={setPeriod} />
         <FilterChips options={METHOD_FILTERS} value={method} onChange={setMethod} />
-        <View style={[s.card, { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, marginBottom: 12 }]}>
-          <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{filtered.length} vente(s)</Text>
-          <Text style={{ fontWeight: '800', color: colors.textPrimary }}>{formatTND(totalFiltered)}</Text>
+        <View
+          style={[
+            s.card,
+            {
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              marginTop: 8,
+              marginBottom: 12,
+            },
+          ]}
+        >
+          <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+            {filtered.length} vente(s)
+          </Text>
+          <Text style={{ fontWeight: '800', color: colors.textPrimary }}>
+            {formatTND(totalFiltered)}
+          </Text>
         </View>
       </View>
 
@@ -60,19 +88,26 @@ export default function SalesHistoryScreen() {
         keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => {
           const refunded = item.status === 'refunded';
+          const cancelled = item.status === 'cancelled';
           return (
             <TouchableOpacity
-              style={[s.card, { marginBottom: 12, opacity: refunded ? 0.6 : 1 }]}
-              onPress={() => navigation.navigate('SaleDetail', { sale: item })}>
+              style={[s.card, { marginBottom: 12, opacity: refunded || cancelled ? 0.6 : 1 }]}
+              onPress={() => navigation.navigate('SaleDetail', { sale: item })}
+            >
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{item.customer}</Text>
+                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+                    {item.customer}
+                  </Text>
                   <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
                     {item.time} • {item.paymentMethod}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
                     {refunded ? <Badge label="Remboursée" kind="danger" /> : null}
-                    {item.synced === false ? <Badge label="Non synchronisée" kind="warning" /> : null}
+                    {cancelled ? <Badge label="Annulée" kind="danger" /> : null}
+                    {item.synced === false ? (
+                      <Badge label="Non synchronisée" kind="warning" />
+                    ) : null}
                   </View>
                 </View>
                 <Text
@@ -80,7 +115,8 @@ export default function SalesHistoryScreen() {
                     fontWeight: '800',
                     color: colors.textPrimary,
                     textDecorationLine: refunded ? 'line-through' : 'none',
-                  }}>
+                  }}
+                >
                   {formatTND(item.total)}
                 </Text>
               </View>

@@ -1,3 +1,5 @@
+import type { DiningTableEvent, KitchenTicketEvent } from '@caisse/types';
+
 export type Product = {
   id: number;
   name: string;
@@ -5,6 +7,7 @@ export type Product = {
   barcode: string;
   category?: string | null;
   stock?: number | null;
+  lowStockThreshold?: number;
   imageUrl?: string | null;
 };
 
@@ -13,14 +16,14 @@ export type CartItem = Product & { qty: number };
 export type PaymentMethod = 'Cash' | 'Carte' | 'Mobile';
 
 export type SaleItem = {
-  productId: number;
+  productId: number | null;
   name: string;
   price: number;
   qty: number;
 };
 
 export type SaleRecord = {
-  id: number;
+  id: string;
   customer: string;
   clientId?: number;
   items: SaleItem[];
@@ -32,8 +35,17 @@ export type SaleRecord = {
   change?: number;
   date: string; // ISO string
   time: string; // display string, e.g. "09:15"
-  status?: 'completed' | 'refunded';
+  status?: 'pending' | 'completed' | 'refunded' | 'cancelled';
+  refund?: {
+    amount: number;
+    reason: string;
+    userId: string;
+    createdAt: string;
+  };
   synced?: boolean;
+  syncState?: 'pending' | 'synced' | 'conflict';
+  syncError?: string;
+  priceConflict?: boolean;
 };
 
 export type Client = {
@@ -42,23 +54,9 @@ export type Client = {
   phone?: string;
   email?: string;
   totalSpent: number;
+  purchaseCount: number;
 };
 
-export type DiningTableStatus = 'free' | 'occupied';
-
-export type DiningTable = {
-  id: number;
-  label: string;
-  seats: number;
-  status: DiningTableStatus;
-};
-
-export type KitchenTicketStatus = 'sent' | 'preparing' | 'ready';
-
-export type KitchenTicket = {
-  id: number;
-  tableLabel: string;
-  items: SaleItem[];
-  status: KitchenTicketStatus;
-  createdAt: string;
-};
+export type DiningTable = DiningTableEvent;
+export type KitchenTicket = KitchenTicketEvent;
+export type KitchenTicketStatus = KitchenTicket['status'];

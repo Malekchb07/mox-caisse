@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -19,6 +19,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { Chip } from '../../components/ui';
 import { useData } from '../../context/DataContext';
+import { useWorkspace } from '../../context/AuthContext';
 import type { ProductsStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
 import type { Product } from '../../types';
@@ -32,7 +33,19 @@ export default function ProductFormScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Rte>();
   const editingProduct = route.params?.product;
-  const { products, addProduct, updateProduct, uploadProductImage, deleteProductImage } = useData();
+  const workspace = useWorkspace();
+  const canAdjustStock = workspace.user.roles.some(
+    (role) => role === 'manager' || role === 'owner',
+  );
+  const {
+    products,
+    addProduct,
+    updateProduct,
+    adjustStock,
+    getStockMovements,
+    uploadProductImage,
+    deleteProductImage,
+  } = useData();
 
   const [name, setName] = useState(editingProduct?.name ?? '');
   const [price, setPrice] = useState(editingProduct ? String(editingProduct.price) : '');
@@ -41,6 +54,15 @@ export default function ProductFormScreen() {
   const [stock, setStock] = useState(
     typeof editingProduct?.stock === 'number' ? String(editingProduct.stock) : '',
   );
+  const [lowStockThreshold, setLowStockThreshold] = useState(
+    String(editingProduct?.lowStockThreshold ?? 5),
+  );
+  const [stockEntry, setStockEntry] = useState('');
+  const [stockNote, setStockNote] = useState('');
+  const [stockMovements, setStockMovements] = useState<
+    Awaited<ReturnType<typeof getStockMovements>>
+  >([]);
+  const [stockHistoryError, setStockHistoryError] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [savedProduct, setSavedProduct] = useState<Product | null>(null);
@@ -50,6 +72,25 @@ export default function ProductFormScreen() {
   const barcodeRef = useRef<TextInput>(null);
   const categoryRef = useRef<TextInput>(null);
   const stockRef = useRef<TextInput>(null);
+
+  useEffect(() => {
+    if (!editingProduct) return;
+    let active = true;
+    void getStockMovements(editingProduct.id)
+      .then((movements) => {
+        if (active) setStockMovements(movements);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setStockHistoryError(
+            error instanceof Error ? error.message : 'Impossible de charger l’historique de stock.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [editingProduct, getStockMovements]);
 
   const existingCategories = useMemo(
     () => Array.from(new Set(products.map((p) => p.category).filter((c): c is string => !!c))),
@@ -118,11 +159,42 @@ export default function ProductFormScreen() {
 
     let parsedStock: number | undefined;
     if (stock.trim()) {
-      parsedStock = parseInt(stock, 10);
-      if (Number.isNaN(parsedStock) || parsedStock < 0) {
+      parsedStock = Number(stock);
+      if (!Number.isInteger(parsedStock) || parsedStock < 0) {
         Alert.alert('Stock invalide', 'Le stock doit être un entier positif ou nul.');
         return;
       }
+    }
+    const parsedThreshold = Number(lowStockThreshold);
+    if (!Number.isInteger(parsedThreshold) || parsedThreshold < 0) {
+      Alert.alert('Seuil invalide', 'Le seuil d’alerte doit être un entier positif ou nul.');
+      return;
+    }
+
+    const hasStockCorrection =
+      !!productToUpdate && (parsedStock ?? null) !== (productToUpdate.stock ?? null);
+    const parsedEntry = stockEntry.trim() ? Number(stockEntry) : 0;
+    if (stockEntry.trim() && (!Number.isInteger(parsedEntry) || parsedEntry <= 0)) {
+      Alert.alert('Entrée invalide', 'La quantité ajoutée doit être un entier supérieur à zéro.');
+      return;
+    }
+    if (hasStockCorrection && typeof parsedStock !== 'number') {
+      Alert.alert(
+        'Stock invalide',
+        'Le suivi du stock ne peut pas être désactivé ici. Saisissez une quantité entière.',
+      );
+      return;
+    }
+    if (hasStockCorrection && parsedEntry > 0) {
+      Alert.alert(
+        'Ajustement ambigu',
+        'Choisissez soit une correction du stock actuel, soit une entrée de stock.',
+      );
+      return;
+    }
+    if (hasStockCorrection && !stockNote.trim()) {
+      Alert.alert('Justification requise', 'Indiquez le motif de la correction de stock.');
+      return;
     }
 
     const common = {
@@ -130,15 +202,34 @@ export default function ProductFormScreen() {
       price: Math.round(parsedPrice * 100) / 100,
       barcode: cleanBarcode,
       category: category.trim() || undefined,
-      stock: parsedStock,
+      lowStockThreshold: parsedThreshold,
     };
 
     setIsSaving(true);
     try {
-      const saved = productToUpdate
+      let saved = productToUpdate
         ? await updateProduct({ ...productToUpdate, ...common })
-        : await addProduct(common);
+        : await addProduct({ ...common, stock: parsedStock });
       setSavedProduct(saved);
+
+      if (hasStockCorrection && typeof parsedStock === 'number') {
+        saved = await adjustStock(saved.id, {
+          quantity: parsedStock,
+          reason: 'correction',
+          expectedStock: productToUpdate?.stock ?? null,
+          note: stockNote.trim(),
+        });
+        setSavedProduct(saved);
+      } else if (productToUpdate && parsedEntry > 0) {
+        saved = await adjustStock(saved.id, {
+          quantity: parsedEntry,
+          reason: 'entry',
+          expectedStock: productToUpdate.stock ?? null,
+          note: stockNote.trim() || undefined,
+        });
+        setSavedProduct(saved);
+        setStockEntry('');
+      }
 
       if (selectedImage) {
         await uploadProductImage(saved.id, {
@@ -313,12 +404,65 @@ export default function ProductFormScreen() {
 
           <TextInput
             ref={stockRef}
-            style={s.input}
-            placeholder="Stock (optionnel — vide = non suivi)"
+            style={[s.input, editingProduct && !canAdjustStock ? { opacity: 0.6 } : null]}
+            placeholder="Stock actuel (vide = non suivi)"
             value={stock}
             onChangeText={setStock}
             keyboardType="number-pad"
+            editable={!editingProduct || canAdjustStock}
           />
+          <TextInput
+            style={s.input}
+            placeholder="Seuil d’alerte stock (par défaut : 5)"
+            value={lowStockThreshold}
+            onChangeText={setLowStockThreshold}
+            keyboardType="number-pad"
+          />
+          {editingProduct && canAdjustStock ? (
+            <TextInput
+              style={s.input}
+              placeholder="Quantité à ajouter au stock (entrée)"
+              value={stockEntry}
+              onChangeText={setStockEntry}
+              keyboardType="number-pad"
+            />
+          ) : null}
+          {editingProduct && canAdjustStock ? (
+            <TextInput
+              style={s.input}
+              placeholder="Motif de correction ou note d’entrée"
+              value={stockNote}
+              onChangeText={setStockNote}
+              maxLength={500}
+            />
+          ) : null}
+
+          {editingProduct ? (
+            <View style={[s.card, { marginTop: 8 }]}>
+              <Text style={s.sectionTitle}>Historique des mouvements de stock</Text>
+              {stockHistoryError ? (
+                <Text style={{ color: colors.danger }}>{stockHistoryError}</Text>
+              ) : stockMovements.length === 0 ? (
+                <Text style={{ color: colors.textSecondary }}>Aucun mouvement enregistré.</Text>
+              ) : (
+                stockMovements.map((movement) => (
+                  <Text key={movement.id} style={{ color: colors.textSecondary, marginTop: 6 }}>
+                    {new Date(movement.createdAt).toLocaleString('fr-FR')} ·{' '}
+                    {movement.reason === 'sale'
+                      ? 'Vente'
+                      : movement.reason === 'entry'
+                        ? 'Entrée'
+                        : movement.reason === 'correction'
+                          ? 'Correction'
+                          : 'Retour'}{' '}
+                    · {movement.quantityDelta > 0 ? '+' : ''}
+                    {movement.quantityDelta}
+                    {movement.note ? ` · ${movement.note}` : ''}
+                  </Text>
+                ))
+              )}
+            </View>
+          ) : null}
 
           <TouchableOpacity
             style={[s.primaryButton, { marginTop: 16, opacity: isSaving ? 0.6 : 1 }]}

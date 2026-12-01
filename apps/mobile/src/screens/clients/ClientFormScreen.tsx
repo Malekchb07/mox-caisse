@@ -27,19 +27,19 @@ export default function ClientFormScreen() {
   const navigation = useNavigation<Nav>();
   const route = useRoute<Rte>();
   const editingClient = route.params?.client;
-  const { clients, sales, addClient, updateClient } = useData();
+  const { clients, addClient, updateClient } = useData();
 
   const [name, setName] = useState(editingClient?.name ?? '');
   const [phone, setPhone] = useState(editingClient?.phone ?? '');
   const [email, setEmail] = useState(editingClient?.email ?? '');
+  const [saving, setSaving] = useState(false);
   const phoneRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
 
-  const purchases = editingClient
-    ? sales.filter((sale) => sale.clientId === editingClient.id && sale.status !== 'refunded').length
-    : 0;
+  const purchases = editingClient?.purchaseCount ?? 0;
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     const cleanName = name.trim();
     const cleanPhone = phone.replace(/\s+/g, ' ').trim();
     const cleanEmail = email.trim().toLowerCase();
@@ -53,31 +53,53 @@ export default function ClientFormScreen() {
       return;
     }
     if (cleanEmail && !isValidEmail(cleanEmail)) {
-      Alert.alert('Email invalide', "Merci de saisir une adresse email valide.");
+      Alert.alert('Email invalide', 'Merci de saisir une adresse email valide.');
       return;
     }
     const duplicate = clients.find(
-      (c) => c.id !== editingClient?.id && cleanPhone && c.phone?.replace(/\s/g, '') === cleanPhone.replace(/\s/g, ''),
+      (c) =>
+        c.id !== editingClient?.id &&
+        cleanPhone &&
+        c.phone?.replace(/\s/g, '') === cleanPhone.replace(/\s/g, ''),
     );
     if (duplicate) {
       Alert.alert('Doublon', `Ce numéro est déjà utilisé par "${duplicate.name}".`);
       return;
     }
 
-    const common = { name: cleanName, phone: cleanPhone || undefined, email: cleanEmail || undefined };
-    if (editingClient) {
-      updateClient({ ...editingClient, ...common });
-    } else {
-      addClient(common);
+    const common = {
+      name: cleanName,
+      phone: cleanPhone || undefined,
+      email: cleanEmail || undefined,
+    };
+    setSaving(true);
+    try {
+      if (editingClient) {
+        await updateClient({ ...editingClient, ...common });
+      } else {
+        await addClient(common);
+      }
+      navigation.goBack();
+    } catch (error) {
+      Alert.alert(
+        'Enregistrement impossible',
+        error instanceof Error ? error.message : 'Impossible d’enregistrer le client.',
+      );
+    } finally {
+      setSaving(false);
     }
-    navigation.goBack();
   };
 
   return (
     <SafeAreaView style={s.container}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
+      >
         <ScrollView contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
-          <Text style={s.sectionTitle}>{editingClient ? 'Modifier le client' : 'Nouveau client'}</Text>
+          <Text style={s.sectionTitle}>
+            {editingClient ? 'Modifier le client' : 'Nouveau client'}
+          </Text>
 
           <TextInput
             style={s.input}
@@ -117,10 +139,23 @@ export default function ClientFormScreen() {
             </View>
           ) : null}
 
-          <TouchableOpacity style={[s.primaryButton, { marginTop: 16 }]} onPress={handleSave}>
-            <Text style={s.primaryButtonText}>{editingClient ? 'Enregistrer les modifications' : 'Ajouter le client'}</Text>
+          <TouchableOpacity
+            disabled={saving}
+            style={[s.primaryButton, { marginTop: 16, opacity: saving ? 0.6 : 1 }]}
+            onPress={() => void handleSave()}
+          >
+            <Text style={s.primaryButtonText}>
+              {saving
+                ? 'Enregistrement…'
+                : editingClient
+                  ? 'Enregistrer les modifications'
+                  : 'Ajouter le client'}
+            </Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[s.secondaryButton, { marginTop: 10 }]} onPress={() => navigation.goBack()}>
+          <TouchableOpacity
+            style={[s.secondaryButton, { marginTop: 10 }]}
+            onPress={() => navigation.goBack()}
+          >
             <Text style={s.secondaryButtonText}>Annuler</Text>
           </TouchableOpacity>
         </ScrollView>

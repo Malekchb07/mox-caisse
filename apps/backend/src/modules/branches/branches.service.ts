@@ -1,12 +1,42 @@
 import { Injectable } from '@nestjs/common';
 
+import { PrismaService } from '../prisma/prisma.service';
+import { CreateBranchDto } from './branches.dto';
+
 @Injectable()
 export class BranchesService {
-  findAll(): string[] {
-    return ['branch-1'];
+  constructor(private readonly prisma: PrismaService) {}
+
+  findAll(companyId: string) {
+    return this.prisma.branch.findMany({
+      where: { companyId },
+      select: {
+        id: true,
+        companyId: true,
+        name: true,
+        businessType: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: { name: 'asc' },
+    });
   }
 
-  create(payload: { name: string }): { name: string } {
-    return { name: payload.name };
+  create(companyId: string, input: CreateBranchDto) {
+    return this.prisma.branch.create({
+      data: {
+        companyId,
+        name: input.name.trim(),
+        businessType: input.businessType,
+      },
+      select: {
+        id: true,
+        companyId: true,
+        name: true,
+        businessType: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
   }
 }

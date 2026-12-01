@@ -6,8 +6,8 @@ export const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export const formatTND = (n: number) => `${n.toFixed(3)} TND`;
 export const parseDecimal = (value: string) => parseFloat(value.replace(',', '.'));
 export const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-export const isLowStock = (stock?: number | null) =>
-  typeof stock === 'number' && stock <= LOW_STOCK_THRESHOLD;
+export const isLowStock = (stock?: number | null, threshold = LOW_STOCK_THRESHOLD) =>
+  typeof stock === 'number' && stock <= threshold;
 export const isRefunded = (sale: SaleRecord) => sale.status === 'refunded';
 
 export const startOfDay = (date = new Date()) => {

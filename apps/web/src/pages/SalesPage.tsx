@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
-import { getSales, Sale } from '../lib/api';
+import { getSalesPage, refundSale, Sale } from '../lib/api';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -12,6 +12,9 @@ const money = new Intl.NumberFormat('fr-TN', {
 });
 
 type Period = 'today' | 'week' | 'all';
+type PaymentFilter = '' | Sale['paymentMethod'];
+type StatusFilter = '' | Sale['status'];
+const PAGE_SIZE = 25;
 
 function formatDate(date: string): string {
   return new Intl.DateTimeFormat('fr-TN', { dateStyle: 'medium', timeStyle: 'short' }).format(
@@ -23,15 +26,45 @@ export function SalesPage() {
   const { token } = useAuth();
   const workspace = useWorkspace();
   const [sales, setSales] = useState<Sale[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [summary, setSummary] = useState({
+    completedAmount: 0,
+    completedCount: 0,
+    pendingCount: 0,
+  });
   const [period, setPeriod] = useState<Period>('today');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentFilter>('');
+  const [status, setStatus] = useState<StatusFilter>('');
+  const [page, setPage] = useState(1);
+  const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [refundError, setRefundError] = useState('');
 
   const loadSales = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      setSales(await getSales(token));
+      const now = new Date();
+      const from = period === 'all' ? undefined : new Date(now);
+      if (from) {
+        from.setHours(0, 0, 0, 0);
+        if (period === 'week') from.setDate(from.getDate() - 6);
+      }
+      const result = await getSalesPage(token, {
+        page,
+        pageSize: PAGE_SIZE,
+        from: from?.toISOString(),
+        to: period === 'all' ? undefined : now.toISOString(),
+        paymentMethod: paymentMethod || undefined,
+        status: status || undefined,
+      });
+      setSales(result.items);
+      setTotal(result.total);
+      setTotalPages(result.totalPages);
+      setSummary(result.summary);
+      setExpandedSaleId(null);
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : 'Impossible de charger les ventes.',
@@ -39,27 +72,30 @@ export function SalesPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [page, paymentMethod, period, status, token]);
 
   useEffect(() => {
     void loadSales();
   }, [loadSales]);
 
-  const visibleSales = useMemo(() => {
-    const now = new Date();
-    const today = new Date(now);
-    today.setHours(0, 0, 0, 0);
-    const weekStart = new Date(today);
-    weekStart.setDate(today.getDate() - 6);
-    return sales.filter((sale) => {
-      const createdAt = new Date(sale.createdAt);
-      if (period === 'today') return createdAt >= today;
-      if (period === 'week') return createdAt >= weekStart;
-      return true;
-    });
-  }, [sales, period]);
-  const paidSales = visibleSales.filter((sale) => sale.status !== 'cancelled');
-  const totalAmount = paidSales.reduce((total, sale) => total + sale.amount, 0);
+  const canRefund = workspace.user.roles.some((role) => ['manager', 'owner'].includes(role));
+
+  const handleRefund = async (sale: Sale) => {
+    const reason = window.prompt('Motif obligatoire du remboursement intégral :')?.trim();
+    if (!reason) return;
+    if (!window.confirm(`Confirmer le remboursement de ${money.format(sale.amount)} ?`)) return;
+    setRefundError('');
+    try {
+      await refundSale(token, sale.id, reason);
+      await loadSales();
+    } catch (refundFailure) {
+      setRefundError(
+        refundFailure instanceof Error
+          ? refundFailure.message
+          : 'Impossible d’enregistrer le remboursement.',
+      );
+    }
+  };
 
   return (
     <BackofficeLayout>
@@ -82,20 +118,18 @@ export function SalesPage() {
       <section className="metric-row sales-metrics">
         <article className="metric-card">
           <span>Montant affiché</span>
-          <strong>{loading ? '—' : money.format(totalAmount)}</strong>
-          <small>Hors ventes annulées</small>
+          <strong>{loading ? '—' : money.format(summary.completedAmount)}</strong>
+          <small>{summary.completedCount} vente(s) terminée(s)</small>
         </article>
         <article className="metric-card">
           <span>Nombre de ventes</span>
-          <strong>{loading ? '—' : visibleSales.length}</strong>
-          <small>Période sélectionnée</small>
+          <strong>{loading ? '—' : total}</strong>
+          <small>Résultats filtrés</small>
         </article>
         <article className="metric-card">
           <span>En attente</span>
-          <strong>
-            {loading ? '—' : visibleSales.filter((sale) => sale.status === 'pending').length}
-          </strong>
-          <small>À synchroniser ou confirmer</small>
+          <strong>{loading ? '—' : summary.pendingCount}</strong>
+          <small>En attente parmi les résultats</small>
         </article>
       </section>
 
@@ -103,7 +137,7 @@ export function SalesPage() {
         <div className="panel-toolbar">
           <div>
             <h2>Historique des ventes</h2>
-            <p className="muted">{visibleSales.length} opération(s)</p>
+            <p className="muted">{total} opération(s)</p>
           </div>
           <div className="filter-tabs" role="group" aria-label="Période des ventes">
             {(
@@ -117,13 +151,45 @@ export function SalesPage() {
                 key={value}
                 type="button"
                 className={period === value ? 'selected' : ''}
-                onClick={() => setPeriod(value)}
+                onClick={() => {
+                  setPage(1);
+                  setPeriod(value);
+                }}
               >
                 {label}
               </button>
             ))}
           </div>
+          <div className="filter-tabs" role="group" aria-label="Filtres de vente">
+            <select
+              aria-label="Moyen de paiement"
+              value={paymentMethod}
+              onChange={(event) => {
+                setPage(1);
+                setPaymentMethod(event.target.value as PaymentFilter);
+              }}
+            >
+              <option value="">Tous les paiements</option>
+              <option value="cash">Espèces</option>
+              <option value="card">Carte</option>
+              <option value="mobile">Mobile</option>
+            </select>
+            <select
+              aria-label="Statut"
+              value={status}
+              onChange={(event) => {
+                setPage(1);
+                setStatus(event.target.value as StatusFilter);
+              }}
+            >
+              <option value="">Tous les statuts</option>
+              <option value="completed">Terminée</option>
+              <option value="cancelled">Annulée / remboursée</option>
+              <option value="pending">En attente</option>
+            </select>
+          </div>
         </div>
+        {refundError ? <div className="notice error-notice">{refundError}</div> : null}
         {error ? (
           <div className="notice error-notice">
             {error}
@@ -147,27 +213,73 @@ export function SalesPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibleSales.map((sale) => (
-                  <tr key={sale.id}>
-                    <td className="reference-cell">#{sale.id.slice(0, 8).toUpperCase()}</td>
-                    <td className="cell-muted">{formatDate(sale.createdAt)}</td>
-                    <td>{workspace.branch.name}</td>
-                    <td className="price-cell">{money.format(sale.amount)}</td>
-                    <td>
-                      <span className={`status-pill status-${sale.status}`}>
-                        {sale.status === 'completed'
-                          ? 'Terminée'
-                          : sale.status === 'cancelled'
-                            ? 'Annulée'
-                            : 'En attente'}
-                      </span>
-                    </td>
-                  </tr>
+                {sales.map((sale) => (
+                  <Fragment key={sale.id}>
+                    <tr>
+                      <td className="reference-cell">
+                        <button
+                          type="button"
+                          className="text-button"
+                          aria-expanded={expandedSaleId === sale.id}
+                          onClick={() =>
+                            setExpandedSaleId((current) => (current === sale.id ? null : sale.id))
+                          }
+                        >
+                          #{sale.id.slice(0, 8).toUpperCase()}
+                        </button>
+                      </td>
+                      <td className="cell-muted">{formatDate(sale.createdAt)}</td>
+                      <td>{workspace.branch.name}</td>
+                      <td className="price-cell">{money.format(sale.amount)}</td>
+                      <td>
+                        <span className={`status-pill status-${sale.status}`}>
+                          {sale.status === 'completed'
+                            ? 'Terminée'
+                            : sale.status === 'cancelled'
+                              ? sale.refund
+                                ? 'Remboursée'
+                                : 'Annulée'
+                              : 'En attente'}
+                        </span>
+                        {canRefund && sale.status === 'completed' ? (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => void handleRefund(sale)}
+                          >
+                            Rembourser
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                    {expandedSaleId === sale.id ? (
+                      <tr>
+                        <td colSpan={5}>
+                          <strong>{sale.customerName}</strong>
+                          <ul>
+                            {sale.items.map((item, index) => (
+                              <li key={`${sale.id}-${index}`}>
+                                {item.quantity} × {item.productName} —{' '}
+                                {money.format(item.lineTotal)}
+                              </li>
+                            ))}
+                          </ul>
+                          <p>
+                            Sous-total {money.format(sale.subtotal)} · Remise{' '}
+                            {money.format(sale.discount)} · Total {money.format(sale.amount)}
+                          </p>
+                          {sale.refund ? (
+                            <p>Motif du remboursement : {sale.refund.reason}</p>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
                 ))}
-                {!visibleSales.length ? (
+                {!sales.length ? (
                   <tr>
                     <td colSpan={5}>
-                      <div className="empty-state">Aucune vente pour cette période.</div>
+                      <div className="empty-state">Aucune vente pour ces filtres.</div>
                     </td>
                   </tr>
                 ) : null}
@@ -175,6 +287,29 @@ export function SalesPage() {
             </table>
           </div>
         )}
+        {totalPages > 1 ? (
+          <div className="panel-toolbar">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              disabled={page <= 1 || loading}
+            >
+              Précédent
+            </button>
+            <span className="muted">
+              Page {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+              disabled={page >= totalPages || loading}
+            >
+              Suivant
+            </button>
+          </div>
+        ) : null}
       </section>
     </BackofficeLayout>
   );

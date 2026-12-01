@@ -11,6 +11,7 @@
     "start:prod": "node dist/apps/backend/src/main",
     "lint": "eslint . --ext .ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:validate": "prisma validate",

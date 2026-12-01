@@ -1,4 +1,10 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import jwt from 'jsonwebtoken';
 
@@ -22,16 +28,23 @@ export class PermissionsGuard implements CanActivate {
     const token = request?.headers?.authorization?.replace('Bearer ', '') ?? '';
     const payload = this.extractPayload(token);
 
-    const hasAccess = requiredPermissions.some((permission) => payload.permissions.includes(permission));
+    const hasAccess = requiredPermissions.some((permission) =>
+      payload.permissions.includes(permission),
+    );
     if (!hasAccess) {
-      throw new UnauthorizedException('Insufficient permissions for this action');
+      throw new ForbiddenException('Insufficient permissions for this action');
     }
 
     request.user = payload;
     return true;
   }
 
-  private extractPayload(token: string): { roles: string[]; permissions: string[]; email: string; id: string } {
+  private extractPayload(token: string): {
+    roles: string[];
+    permissions: string[];
+    email: string;
+    id: string;
+  } {
     if (!token) {
       throw new UnauthorizedException('Missing authorization token');
     }

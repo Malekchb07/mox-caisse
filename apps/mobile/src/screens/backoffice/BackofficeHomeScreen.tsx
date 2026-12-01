@@ -6,27 +6,37 @@ import { Badge, Line } from '../../components/ui';
 import { useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { formatTND, isLowStock, isToday } from '../../utils/format';
+import { formatTND, isToday } from '../../utils/format';
 
 export default function BackofficeHomeScreen() {
   const workspace = useWorkspace();
-  const { sales, products, clients } = useData();
+  const { sales, stockAlerts, stockAlertsError, clients, salesError } = useData();
   const roleLabel = workspace.user.roles.map((role) => STAFF_ROLE_LABELS[role]).join(', ');
 
-  const todaySales = useMemo(() => sales.filter((sale) => isToday(sale.date) && sale.status !== 'refunded'), [sales]);
+  const todaySales = useMemo(
+    () =>
+      sales.filter(
+        (sale) => isToday(sale.date) && sale.status !== 'refunded' && sale.status !== 'cancelled',
+      ),
+    [sales],
+  );
   const revenue = todaySales.reduce((sum, sale) => sum + sale.total, 0);
   const average = todaySales.length ? revenue / todaySales.length : 0;
-  const lowStock = useMemo(() => products.filter((p) => isLowStock(p.stock)), [products]);
   const pending = sales.filter((sale) => sale.synced === false).length;
   const recent = useMemo(
-    () => [...sales].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 5),
+    () =>
+      [...sales]
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, 5),
     [sales],
   );
 
   const kpi = (label: string, value: string) => (
     <View style={[s.card, { flex: 1 }]}>
       <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{label}</Text>
-      <Text style={{ fontSize: 18, fontWeight: '800', color: colors.textPrimary, marginTop: 6 }}>{value}</Text>
+      <Text style={{ fontSize: 18, fontWeight: '800', color: colors.textPrimary, marginTop: 6 }}>
+        {value}
+      </Text>
     </View>
   );
 
@@ -34,6 +44,16 @@ export default function BackofficeHomeScreen() {
     <SafeAreaView style={s.container}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+        {salesError ? (
+          <View style={[s.card, { borderColor: colors.danger, borderWidth: 1 }]}>
+            <Text style={{ color: colors.danger, fontWeight: '700' }}>{salesError}</Text>
+          </View>
+        ) : null}
+        {stockAlertsError ? (
+          <View style={[s.card, { borderColor: colors.border, borderWidth: 1, marginTop: 12 }]}>
+            <Text style={{ color: colors.textSecondary }}>{stockAlertsError}</Text>
+          </View>
+        ) : null}
         <View style={s.card}>
           <Text style={s.eyebrow}>Administration</Text>
           <Text style={s.title}>{workspace.company.name}</Text>
@@ -44,7 +64,7 @@ export default function BackofficeHomeScreen() {
         </View>
 
         <View style={{ flexDirection: 'row', gap: 12, marginTop: 16 }}>
-          {kpi("CA du jour", formatTND(revenue))}
+          {kpi('CA du jour', formatTND(revenue))}
           {kpi('Ventes du jour', String(todaySales.length))}
         </View>
         <View style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
@@ -60,11 +80,20 @@ export default function BackofficeHomeScreen() {
 
         <View style={[s.card, { marginTop: 16 }]}>
           <Text style={s.sectionTitle}>Stock à surveiller</Text>
-          {lowStock.length === 0 ? (
-            <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>Aucune alerte de stock.</Text>
+          {stockAlerts.length === 0 ? (
+            <Text style={{ color: colors.textSecondary, fontStyle: 'italic' }}>
+              Aucune alerte de stock.
+            </Text>
           ) : (
-            lowStock.map((p) => (
-              <View key={p.id} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+            stockAlerts.map((p) => (
+              <View
+                key={p.id}
+                style={{
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  paddingVertical: 6,
+                }}
+              >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>{p.name}</Text>
                 <Badge
                   label={(p.stock ?? 0) <= 0 ? 'Rupture' : `${p.stock} restant(s)`}

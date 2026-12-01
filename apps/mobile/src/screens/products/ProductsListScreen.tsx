@@ -25,7 +25,14 @@ const LOW_STOCK_FILTER = 'Stock bas';
 
 export default function ProductsListScreen() {
   const navigation = useNavigation<Nav>();
-  const { products, productsError, productsLoading, refreshProducts, deleteProduct } = useData();
+  const {
+    products,
+    productsError,
+    stockAlertsError,
+    productsLoading,
+    refreshProducts,
+    deleteProduct,
+  } = useData();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('Tous');
 
@@ -39,7 +46,7 @@ export default function ProductsListScreen() {
   );
 
   const lowStockCount = useMemo(
-    () => products.filter((p) => isLowStock(p.stock)).length,
+    () => products.filter((p) => isLowStock(p.stock, p.lowStockThreshold)).length,
     [products],
   );
 
@@ -47,7 +54,7 @@ export default function ProductsListScreen() {
     const q = search.trim().toLowerCase();
     return products
       .filter((p) => {
-        if (filter === LOW_STOCK_FILTER) return isLowStock(p.stock);
+        if (filter === LOW_STOCK_FILTER) return isLowStock(p.stock, p.lowStockThreshold);
         if (filter !== 'Tous') return p.category === filter;
         return true;
       })
@@ -106,6 +113,9 @@ export default function ProductsListScreen() {
               Touchez pour réessayer
             </Text>
           </TouchableOpacity>
+        ) : null}
+        {stockAlertsError ? (
+          <Text style={{ color: colors.textSecondary, marginTop: 8 }}>{stockAlertsError}</Text>
         ) : null}
         {productsLoading ? (
           <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
@@ -167,7 +177,7 @@ export default function ProductsListScreen() {
                       <Text style={{ color: colors.textSecondary }}>Stock : {item.stock}</Text>
                       {item.stock <= 0 ? (
                         <Badge label="Rupture" kind="danger" />
-                      ) : isLowStock(item.stock) ? (
+                      ) : isLowStock(item.stock, item.lowStockThreshold) ? (
                         <Badge label="Stock bas" kind="warning" />
                       ) : null}
                     </View>

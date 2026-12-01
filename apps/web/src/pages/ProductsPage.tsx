@@ -1,15 +1,19 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, useWorkspace } from '../auth/AuthContext';
 import {
   createProduct,
+  adjustProductStock,
   deleteProduct,
   deleteProductImage,
+  getInventoryAlerts,
   getProductImageUrl,
   getProducts,
+  getStockMovements,
   Product,
   ProductInput,
+  StockMovement,
   updateProduct,
   uploadProductImage,
 } from '../lib/api';
@@ -20,11 +24,22 @@ const EMPTY_PRODUCT: ProductInput = {
   barcode: '',
   category: '',
   stock: 0,
+  lowStockThreshold: 5,
 };
 
 export function ProductsPage() {
   const { token } = useAuth();
+  const workspace = useWorkspace();
+  const canAdjustStock = workspace.user.roles.some(
+    (role) => role === 'manager' || role === 'owner',
+  );
   const [products, setProducts] = useState<Product[]>([]);
+  const [stockAlerts, setStockAlerts] = useState<Product[]>([]);
+  const [stockAlertsError, setStockAlertsError] = useState('');
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
+  const [stockMovementsError, setStockMovementsError] = useState('');
+  const [stockEntry, setStockEntry] = useState('');
+  const [stockNote, setStockNote] = useState('');
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -42,7 +57,16 @@ export function ProductsPage() {
     setLoading(true);
     setError('');
     try {
-      setProducts(await getProducts(token));
+      const loadedProducts = await getProducts(token);
+      setProducts(loadedProducts);
+      try {
+        setStockAlerts(await getInventoryAlerts(token));
+        setStockAlertsError('');
+      } catch (alertError) {
+        setStockAlertsError(
+          alertError instanceof Error ? alertError.message : 'Impossible de charger les alertes.',
+        );
+      }
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : 'Impossible de charger les produits.',
@@ -83,6 +107,10 @@ export function ProductsPage() {
     setImage(null);
     setRemoveImage(false);
     setFormError('');
+    setStockEntry('');
+    setStockNote('');
+    setStockMovements([]);
+    setStockMovementsError('');
   };
 
   const openEditProduct = (product: Product) => {
@@ -94,10 +122,24 @@ export function ProductsPage() {
       barcode: product.barcode,
       category: product.category ?? '',
       stock: product.stock,
+      lowStockThreshold: product.lowStockThreshold,
     });
     setImage(null);
     setRemoveImage(false);
     setFormError('');
+    setStockEntry('');
+    setStockNote('');
+    setStockMovements([]);
+    setStockMovementsError('');
+    void getStockMovements(token, product.id)
+      .then(setStockMovements)
+      .catch((movementError: unknown) =>
+        setStockMovementsError(
+          movementError instanceof Error
+            ? movementError.message
+            : 'Impossible de charger l’historique de stock.',
+        ),
+      );
   };
 
   const closeForm = () => {
@@ -106,6 +148,10 @@ export function ProductsPage() {
     setImage(null);
     setRemoveImage(false);
     setFormError('');
+    setStockEntry('');
+    setStockNote('');
+    setStockMovements([]);
+    setStockMovementsError('');
   };
 
   const saveProduct = async (event: FormEvent<HTMLFormElement>) => {
@@ -119,11 +165,34 @@ export function ProductsPage() {
       category: form.category?.trim() || null,
       price: Number(form.price),
       stock: form.stock === null || form.stock === undefined ? null : Number(form.stock),
+      lowStockThreshold: Number(form.lowStockThreshold),
     };
 
     try {
+      if (!Number.isInteger(payload.lowStockThreshold) || payload.lowStockThreshold < 0) {
+        throw new Error('Le seuil d’alerte doit être un entier positif ou nul.');
+      }
+      if (payload.stock !== null && (!Number.isInteger(payload.stock) || payload.stock < 0)) {
+        throw new Error('Le stock doit être un entier positif ou nul.');
+      }
+      const entryQuantity = stockEntry.trim() ? Number(stockEntry) : 0;
+      if (stockEntry.trim() && (!Number.isInteger(entryQuantity) || entryQuantity <= 0)) {
+        throw new Error('La quantité ajoutée doit être un entier supérieur à zéro.');
+      }
+      const stockChanged = Boolean(editing && payload.stock !== editing.stock);
+      if (stockChanged && payload.stock === null) {
+        throw new Error('Le suivi du stock ne peut pas être désactivé depuis cette fenêtre.');
+      }
+      if (stockChanged && entryQuantity > 0) {
+        throw new Error('Choisissez soit une correction, soit une entrée de stock.');
+      }
+      if (stockChanged && !stockNote.trim()) {
+        throw new Error('Une justification est obligatoire pour une correction.');
+      }
+
+      const { stock: _stock, ...productFields } = payload;
       let saved = editing
-        ? await updateProduct(token, editing.id, payload)
+        ? await updateProduct(token, editing.id, productFields)
         : await createProduct(token, payload);
       setProducts((current) =>
         editing
@@ -131,6 +200,50 @@ export function ProductsPage() {
           : [...current, saved].sort((a, b) => a.name.localeCompare(b.name)),
       );
       if (!editing) setEditing(saved);
+      if (editing && stockChanged) {
+        const correctedStock = payload.stock;
+        if (correctedStock === null) {
+          throw new Error('Le stock doit rester suivi lors d’une correction.');
+        }
+        saved = await adjustProductStock(token, editing.id, {
+          quantity: correctedStock,
+          reason: 'correction',
+          expectedStock: editing.stock,
+          note: stockNote.trim(),
+        });
+      } else if (editing && entryQuantity > 0) {
+        saved = await adjustProductStock(token, editing.id, {
+          quantity: entryQuantity,
+          reason: 'entry',
+          expectedStock: editing.stock,
+          note: stockNote.trim() || undefined,
+        });
+      }
+      if (editing) setEditing(saved);
+      setProducts((current) =>
+        current.map((product) => (product.id === saved.id ? saved : product)),
+      );
+      if (editing && entryQuantity > 0) setStockEntry('');
+      if (editing && (stockChanged || entryQuantity > 0)) {
+        try {
+          setStockMovements(await getStockMovements(token, editing.id));
+          setStockMovementsError('');
+        } catch (movementError) {
+          setStockMovementsError(
+            movementError instanceof Error
+              ? movementError.message
+              : 'Mouvement enregistré, mais historique indisponible.',
+          );
+        }
+      }
+      try {
+        setStockAlerts(await getInventoryAlerts(token));
+        setStockAlertsError('');
+      } catch (alertError) {
+        setStockAlertsError(
+          alertError instanceof Error ? alertError.message : 'Alertes de stock indisponibles.',
+        );
+      }
       if (image) {
         saved = await uploadProductImage(token, saved.id, image);
       } else if (removeImage && editing?.imageUrl) {
@@ -158,6 +271,7 @@ export function ProductsPage() {
     try {
       await deleteProduct(token, product.id);
       setProducts((current) => current.filter((item) => item.id !== product.id));
+      setStockAlerts((current) => current.filter((item) => item.id !== product.id));
     } catch (deleteError) {
       setError(
         deleteError instanceof Error ? deleteError.message : 'Impossible de supprimer le produit.',
@@ -167,9 +281,7 @@ export function ProductsPage() {
     }
   };
 
-  const lowStockCount = products.filter(
-    (product) => product.stock !== null && product.stock <= 5,
-  ).length;
+  const lowStockCount = stockAlerts.length;
 
   return (
     <BackofficeLayout>
@@ -195,13 +307,57 @@ export function ProductsPage() {
         <article className="metric-card warning-metric">
           <span>Stock faible</span>
           <strong>{lowStockCount}</strong>
-          <small>5 unités ou moins</small>
+          <small>Seuil configuré par produit</small>
         </article>
         <article className="metric-card">
           <span>Catégories</span>
           <strong>{new Set(products.map((p) => p.category).filter(Boolean)).size}</strong>
           <small>Catégories utilisées</small>
         </article>
+      </section>
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Alertes de stock</h2>
+            <p className="muted">{stockAlerts.length} produit(s) sous leur seuil</p>
+          </div>
+        </div>
+        {stockAlertsError ? <div className="notice error-notice">{stockAlertsError}</div> : null}
+        {stockAlerts.length === 0 ? (
+          <div className="empty-state">Aucun produit sous son seuil d’alerte.</div>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Produit</th>
+                  <th>Stock</th>
+                  <th>Seuil</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {stockAlerts.map((product) => (
+                  <tr key={product.id}>
+                    <td>{product.name}</td>
+                    <td>{product.stock === 0 ? 'Rupture' : product.stock}</td>
+                    <td>{product.lowStockThreshold}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => openEditProduct(product)}
+                      >
+                        Ajuster
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -269,7 +425,7 @@ export function ProductsPage() {
                           <span className="stock-pill stock-untracked">Non suivi</span>
                         ) : (
                           <span
-                            className={`stock-pill ${product.stock <= 5 ? 'stock-low' : 'stock-ok'}`}
+                            className={`stock-pill ${product.stock <= product.lowStockThreshold ? 'stock-low' : 'stock-ok'}`}
                           >
                             {product.stock} en stock
                           </span>
@@ -370,8 +526,44 @@ export function ProductsPage() {
                       stock: event.target.value === '' ? null : Number(event.target.value),
                     })
                   }
+                  disabled={Boolean(editing && !canAdjustStock)}
                 />
               </label>
+              <label>
+                Seuil d’alerte
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.lowStockThreshold}
+                  onChange={(event) =>
+                    setForm({ ...form, lowStockThreshold: Number(event.target.value) })
+                  }
+                />
+              </label>
+              {editing && canAdjustStock ? (
+                <>
+                  <label>
+                    Entrée de stock (unités)
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={stockEntry}
+                      onChange={(event) => setStockEntry(event.target.value)}
+                    />
+                  </label>
+                  <label className="form-wide">
+                    Motif de correction ou note d’entrée
+                    <input
+                      maxLength={500}
+                      value={stockNote}
+                      onChange={(event) => setStockNote(event.target.value)}
+                    />
+                    <small>Une justification est obligatoire pour corriger le stock.</small>
+                  </label>
+                </>
+              ) : null}
               <label>
                 Code-barres
                 <input
@@ -401,6 +593,42 @@ export function ProductsPage() {
                 <small>JPEG, PNG ou WebP, 5 Mo maximum.</small>
               </label>
             </div>
+            {editing ? (
+              <section className="panel">
+                <h3>Historique des mouvements de stock</h3>
+                {stockMovementsError ? (
+                  <div className="notice error-notice">{stockMovementsError}</div>
+                ) : stockMovements.length === 0 ? (
+                  <p className="muted">Aucun mouvement enregistré.</p>
+                ) : (
+                  <ul>
+                    {stockMovements.map((movement) => {
+                      const userName = [movement.user?.firstName, movement.user?.lastName]
+                        .filter(Boolean)
+                        .join(' ');
+                      return (
+                        <li key={movement.id}>
+                          {new Date(movement.createdAt).toLocaleString('fr-FR')} ·{' '}
+                          {movement.reason === 'sale'
+                            ? 'Vente'
+                            : movement.reason === 'entry'
+                              ? 'Entrée'
+                              : movement.reason === 'correction'
+                                ? 'Correction'
+                                : 'Retour'}{' '}
+                          · {movement.quantityDelta > 0 ? '+' : ''}
+                          {movement.quantityDelta}
+                          {movement.note ? ` · ${movement.note}` : ''}
+                          {userName || movement.user?.email
+                            ? ` · ${userName || movement.user?.email}`
+                            : ''}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            ) : null}
             {previewUrl || (!removeImage && editing?.imageUrl) ? (
               <div className="image-preview">
                 <img

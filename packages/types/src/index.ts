@@ -25,10 +25,72 @@ export interface SaleEvent {
   id: string;
   companyId: CompanyId;
   branchId: BranchId;
+  customerName: string;
+  customerId?: number;
+  priceOverrideApprovedById?: UserId;
+  subtotal: number;
+  discount: number;
   amount: number;
   currency: string;
+  paymentMethod: 'cash' | 'card' | 'mobile';
+  amountReceived?: number;
+  change?: number;
   status: 'pending' | 'completed' | 'cancelled';
+  refund?: SaleRefundEvent;
   createdAt: string;
+  items: SaleItemEvent[];
+}
+
+export interface SaleRefundEvent {
+  id: string;
+  saleId: string;
+  companyId: CompanyId;
+  branchId: BranchId;
+  amount: number;
+  reason: string;
+  userId: UserId;
+  createdAt: string;
+}
+
+export interface SalePageEvent {
+  items: SaleEvent[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  summary: {
+    completedAmount: number;
+    completedCount: number;
+    pendingCount: number;
+  };
+}
+
+export interface SaleItemEvent {
+  productId: number | null;
+  productName: string;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
+export type StockMovementReason = 'sale' | 'entry' | 'correction' | 'return' | 'purchase';
+
+export interface StockMovementEvent {
+  id: string;
+  companyId: CompanyId;
+  productId: number | null;
+  productName: string;
+  saleId: string | null;
+  userId: UserId | null;
+  quantityDelta: number;
+  reason: StockMovementReason;
+  note: string | null;
+  createdAt: string;
+  user: {
+    firstName: string | null;
+    lastName: string | null;
+    email: string;
+  } | null;
 }
 
 export interface PaymentEvent {
@@ -38,8 +100,51 @@ export interface PaymentEvent {
   branchId: BranchId;
   amount: number;
   method: 'cash' | 'card' | 'mobile';
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'approved' | 'rejected' | 'refunded';
   createdAt: string;
+}
+
+export interface HospitalityOrderItemEvent {
+  id: string;
+  productId: number | null;
+  productName: string;
+  unitPrice: number;
+  quantity: number;
+  sentQuantity: number;
+}
+
+export interface HospitalityOrderEvent {
+  id: string;
+  tableId: string;
+  status: 'open' | 'closed';
+  items: HospitalityOrderItemEvent[];
+  createdAt: string;
+  updatedAt: string;
+  closedAt?: string;
+}
+
+export interface DiningTableEvent {
+  id: string;
+  label: string;
+  seats: number;
+  activeOrder: HospitalityOrderEvent | null;
+}
+
+export interface KitchenTicketEvent {
+  id: string;
+  orderId: string;
+  tableId: string;
+  tableLabel: string;
+  status: 'sent' | 'preparing' | 'ready';
+  items: Array<{
+    id: string;
+    productId: number | null;
+    productName: string;
+    unitPrice: number;
+    quantity: number;
+  }>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface User {

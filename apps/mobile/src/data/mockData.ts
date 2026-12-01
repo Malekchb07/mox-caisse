@@ -1,4 +1,4 @@
-import type { Client, DiningTable, PaymentMethod, Product, SaleRecord } from '../types';
+import type { PaymentMethod, Product, SaleRecord } from '../types';
 
 export const seedProducts: Product[] = [
   { id: 1, name: 'Café', price: 4.5, barcode: '001', category: 'Boissons', stock: 42 },
@@ -41,7 +41,7 @@ const makeSale = (
   });
   const total = Math.round(items.reduce((sum, i) => sum + i.price * i.qty, 0) * 100) / 100;
   return {
-    id,
+    id: String(id),
     customer,
     clientId,
     items,
@@ -135,31 +135,3 @@ export const seedHistory: SaleRecord[] = [
     at(8, 9, 50),
   ),
 ].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-const spentBy = (clientId: number) =>
-  Math.round(
-    seedHistory.filter((s) => s.clientId === clientId).reduce((sum, s) => sum + s.total, 0) * 100,
-  ) / 100;
-
-export const seedClients: Client[] = [
-  {
-    id: 1,
-    name: 'Client A',
-    phone: '+216 20 123 456',
-    email: 'client.a@example.com',
-    totalSpent: spentBy(1),
-  },
-  { id: 2, name: 'Client B', phone: '+216 22 654 321', totalSpent: spentBy(2) },
-  { id: 3, name: 'Client C', phone: '+216 98 111 222', totalSpent: spentBy(3) },
-];
-
-export const seedTables: DiningTable[] = [
-  { id: 1, label: 'T1', seats: 2, status: 'free' },
-  { id: 2, label: 'T2', seats: 2, status: 'free' },
-  { id: 3, label: 'T3', seats: 4, status: 'free' },
-  { id: 4, label: 'T4', seats: 4, status: 'free' },
-  { id: 5, label: 'T5', seats: 4, status: 'free' },
-  { id: 6, label: 'T6', seats: 6, status: 'free' },
-  { id: 7, label: 'Terrasse 1', seats: 4, status: 'free' },
-  { id: 8, label: 'Terrasse 2', seats: 4, status: 'free' },
-];

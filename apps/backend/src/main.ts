@@ -1,13 +1,18 @@
-import 'dotenv/config';
-
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import express from 'express';
 import helmet from 'helmet';
+import dotenv from 'dotenv';
+import { resolve } from 'node:path';
 
 import { getProductImageDirectory } from './modules/products/product-images.storage';
 import { AppModule } from './app.module';
+
+dotenv.config({ path: resolve(process.cwd(), '.env') });
+if (!process.env.DATABASE_URL) {
+  dotenv.config({ path: resolve(process.cwd(), '..', '..', '.env') });
+}
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
