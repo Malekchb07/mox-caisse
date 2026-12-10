@@ -35,7 +35,7 @@ function chainHash(previousHash, payload) {
 function createSimulator({ token } = {}) {
   const state = {
     mode: 'up',
-    branches: new Map(), // branchId -> { lastSequence, lastHash, lastClosure, lastClosureHash, hashes:Set }
+    branches: new Map(), // registerId (une chaîne par caisse) -> { lastSequence, lastHash, lastClosure, lastClosureHash, hashes:Set }
     receipts: new Map(), // idempotencyKey -> reference
     received: [],
     requests: 0,
@@ -55,7 +55,7 @@ function createSimulator({ token } = {}) {
   };
 
   function acceptRecord(doc) {
-    const b = branch(doc.issuer?.branchId);
+    const b = branch(doc.issuer?.registerId ?? doc.issuer?.branchId);
     if (doc.sequence !== b.lastSequence + 1) {
       return [409, { message: `Séquence ${doc.sequence} reçue, ${b.lastSequence + 1} attendue.` }];
     }
@@ -69,7 +69,7 @@ function createSimulator({ token } = {}) {
   }
 
   function acceptClosure(doc) {
-    const b = branch(doc.issuer?.branchId);
+    const b = branch(doc.issuer?.registerId ?? doc.issuer?.branchId);
     if (doc.number !== b.lastClosure + 1) {
       return [409, { message: `Clôture ${doc.number} reçue, ${b.lastClosure + 1} attendue.` }];
     }

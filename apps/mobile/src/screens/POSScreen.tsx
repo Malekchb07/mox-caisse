@@ -55,6 +55,9 @@ export default function POSScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<SaleRecord | null>(null);
   const trainingMode = useSettingsStore((state) => state.trainingMode);
+  const deviceRegister = useSettingsStore((state) => state.register);
+  const registerLabel =
+    deviceRegister && deviceRegister.branchId === workspace.branch.id ? deviceRegister.name : null;
   const [clock, setClock] = useState(() => new Date());
   const searchRef = useRef<TextInput>(null);
 
@@ -604,7 +607,8 @@ export default function POSScreen() {
                 {workspace.company.name}
               </Text>
               <Text style={{ color: colors.textSecondary, fontSize: 12 }} numberOfLines={1}>
-                {workspace.branch.name} · {BUSINESS_TYPE_LABELS[workspace.businessType]}
+                {workspace.branch.name} ·{' '}
+                {registerLabel ?? BUSINESS_TYPE_LABELS[workspace.businessType]}
               </Text>
             </View>
           </View>

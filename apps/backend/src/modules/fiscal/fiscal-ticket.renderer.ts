@@ -140,13 +140,15 @@ export function renderTicketLines(
     lines.push(justify('Enregistré le', formatDate(payload.recordedAt), width));
   }
   lines.push(justify('Module fiscal', payload.fiscalModuleId ?? 'NON HOMOLOGUÉ', width));
-  lines.push(
-    justify(
-      'Caisse',
-      [payload.cashRegisterName, payload.cashRegisterId].filter(Boolean).join(' · ') || payload.branch.name,
-      width,
-    ),
-  );
+  const registerLabel =
+    [payload.cashRegisterName, payload.cashRegisterId].filter(Boolean).join(' · ') || payload.branch.name;
+  if ('Caisse '.length + registerLabel.length <= width) {
+    lines.push(justify('Caisse', registerLabel, width));
+  } else {
+    // Papier étroit : numéro de série sur la ligne « Caisse », nom en dessous.
+    lines.push(justify('Caisse', payload.cashRegisterId ?? '', width));
+    if (payload.cashRegisterName) lines.push(justify('', payload.cashRegisterName.slice(0, width), width));
+  }
   if (payload.cashierId) lines.push(justify('Agent', payload.cashierId.slice(0, 8), width));
   if (payload.customerName) lines.push(justify('Client', payload.customerName, width));
   if (payload.reason) lines.push(`Motif : ${payload.reason}`.slice(0, width));
