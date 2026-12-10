@@ -49,6 +49,12 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 | `FISCAL_GATEWAY_TOKEN` | Jeton porteur transmis à la passerelle (facultatif). |
 | `FISCAL_TRANSMISSION_INTERVAL_MS` | Intervalle entre deux tentatives de transmission (30 000 ms par défaut, 0 pour désactiver). |
 
+## Rapports X, Z et tiroir-caisse
+
+- **Journal** : un seul journal numéroté par établissement (une caisse = un établissement aujourd'hui, `cashRegisterId`).
+- **Rapports X et Z** : totaux, TVA par taux, ventilation par mode de paiement (ventes, remboursements, net) et par utilisateur (ventes, remboursements, net par mode de paiement, copies, tickets de formation). La somme des utilisateurs est égale au net du rapport. Le remboursement est attribué à l'utilisateur qui l'a fait. La ventilation est figée et chaînée dans la clôture Z.
+- **Session de caisse** (tiroir) : fond initial, encaissements par mode de paiement, entrées et sorties, remboursements en espèces. Espèces attendues = fond + espèces encaissées − remboursements en espèces de la session + entrées − sorties. Un remboursement en espèces est toujours déduit de la session ouverte au moment du remboursement.
+
 ## Transmission : fonctionnement
 
 Le protocole officiel n’est pas public (cahier des charges réservé aux fournisseurs accrédités). Tout ce qui ne dépend pas du protocole est en place dans `fiscal-transmission.service.ts` :

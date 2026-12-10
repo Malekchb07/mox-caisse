@@ -8,6 +8,24 @@
  * supprimer des lignes ; elle est réservée aux bases de test et doit être
  * interdite en exploitation par les droits de la base de données.
  */
+/**
+ * Crée le déclencheur seulement s'il manque. Le supprimer puis le recréer à
+ * chaque démarrage prenait un verrou exclusif sur les tables de vente et
+ * provoquait des interblocages quand une autre instance écrivait (déploiement
+ * en charge). Remplacer la fonction suffit : le déclencheur la référence.
+ */
+function ensureTrigger(name: string, table: string, fn: string): string {
+  return `DO $$ BEGIN
+     IF NOT EXISTS (
+       SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+       WHERE t.tgname = '${name}' AND c.relname = '${table}' AND NOT t.tgisinternal
+     ) THEN
+       CREATE TRIGGER ${name} BEFORE UPDATE OR DELETE ON "${table}"
+         FOR EACH ROW EXECUTE FUNCTION ${fn}();
+     END IF;
+   END $$`;
+}
+
 export const FISCAL_IMMUTABILITY_SQL: string[] = [
   `CREATE OR REPLACE FUNCTION caisse_fiscal_purge_allowed() RETURNS boolean AS $$
      SELECT coalesce(current_setting('caisse.fiscal_purge', true), '') = 'on';
@@ -95,22 +113,10 @@ export const FISCAL_IMMUTABILITY_SQL: string[] = [
    END;
    $$ LANGUAGE plpgsql`,
 
-  `DROP TRIGGER IF EXISTS caisse_fiscal_record_guard ON "FiscalRecord"`,
-  `CREATE TRIGGER caisse_fiscal_record_guard BEFORE UPDATE OR DELETE ON "FiscalRecord"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_record_guard()`,
-  `DROP TRIGGER IF EXISTS caisse_fiscal_closure_guard ON "FiscalClosure"`,
-  `CREATE TRIGGER caisse_fiscal_closure_guard BEFORE UPDATE OR DELETE ON "FiscalClosure"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_closure_guard()`,
-  `DROP TRIGGER IF EXISTS caisse_fiscal_audit_guard ON "FiscalAuditEvent"`,
-  `CREATE TRIGGER caisse_fiscal_audit_guard BEFORE UPDATE OR DELETE ON "FiscalAuditEvent"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_append_only_guard()`,
-  `DROP TRIGGER IF EXISTS caisse_fiscal_sequence_guard ON "FiscalSequence"`,
-  `CREATE TRIGGER caisse_fiscal_sequence_guard BEFORE UPDATE OR DELETE ON "FiscalSequence"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_sequence_guard()`,
-  `DROP TRIGGER IF EXISTS caisse_fiscal_sale_guard ON "Sale"`,
-  `CREATE TRIGGER caisse_fiscal_sale_guard BEFORE UPDATE OR DELETE ON "Sale"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_sale_guard()`,
-  `DROP TRIGGER IF EXISTS caisse_fiscal_sale_item_guard ON "SaleItem"`,
-  `CREATE TRIGGER caisse_fiscal_sale_item_guard BEFORE UPDATE OR DELETE ON "SaleItem"
-     FOR EACH ROW EXECUTE FUNCTION caisse_fiscal_sale_guard()`,
+  ensureTrigger('caisse_fiscal_record_guard', 'FiscalRecord', 'caisse_fiscal_record_guard'),
+  ensureTrigger('caisse_fiscal_closure_guard', 'FiscalClosure', 'caisse_fiscal_closure_guard'),
+  ensureTrigger('caisse_fiscal_audit_guard', 'FiscalAuditEvent', 'caisse_fiscal_append_only_guard'),
+  ensureTrigger('caisse_fiscal_sequence_guard', 'FiscalSequence', 'caisse_fiscal_sequence_guard'),
+  ensureTrigger('caisse_fiscal_sale_guard', 'Sale', 'caisse_fiscal_sale_guard'),
+  ensureTrigger('caisse_fiscal_sale_item_guard', 'SaleItem', 'caisse_fiscal_sale_guard'),
 ];

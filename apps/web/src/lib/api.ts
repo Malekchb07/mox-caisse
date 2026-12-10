@@ -51,6 +51,10 @@ export type CashSession = {
   openedAt: string;
   closedAt: string | null;
   openedBy: { id: string; firstName: string | null; lastName: string | null; email: string };
+  summary: {
+    payments: Array<{ method: string; count: number; amount: number }>;
+    cashRefunds: { count: number; amount: number };
+  } | null;
   movements: Array<{
     id: string;
     type: 'cash_in' | 'cash_out';
@@ -189,7 +193,22 @@ export type FiscalReportSummary = {
   netTaxMillimes: number;
   taxBreakdown: TaxBreakdownEntry[];
   paymentBreakdown: PaymentBreakdownEntry[];
+  /** Absent des clôtures antérieures à la ventilation par utilisateur. */
+  userBreakdown?: UserBreakdownEntry[];
   grandTotalMillimes: string;
+};
+
+export type UserBreakdownEntry = {
+  userId: string | null;
+  name: string;
+  saleCount: number;
+  refundCount: number;
+  copyCount: number;
+  trainingCount: number;
+  salesMillimes: number;
+  refundsMillimes: number;
+  netMillimes: number;
+  payments: Record<string, number>;
 };
 
 export type FiscalXReport = FiscalReportSummary & {

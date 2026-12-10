@@ -27,6 +27,7 @@ import {
   type FiscalTransmissionOverview,
   TaxBreakdownEntry,
   PaymentBreakdownEntry,
+  UserBreakdownEntry,
   updateBranchFiscalDevice,
   updateFiscalIdentity,
   verifyFiscalChain,
@@ -76,14 +77,61 @@ function formatDateTime(value: string): string {
   );
 }
 
+function UserBreakdownTable({ users }: { users: UserBreakdownEntry[] }) {
+  const methods = [...new Set(users.flatMap((user) => Object.keys(user.payments)))].sort();
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Utilisateur</th>
+            <th>Ventes</th>
+            <th>Remb.</th>
+            {methods.map((method) => (
+              <th key={method}>{PAYMENT_LABELS[method] ?? method}</th>
+            ))}
+            <th>Net TTC</th>
+            <th>Copies</th>
+            <th>Formation</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((user) => (
+            <tr key={user.userId ?? 'unknown'}>
+              <td>{user.name}</td>
+              <td>
+                {user.saleCount} · {formatMillimes(user.salesMillimes)}
+              </td>
+              <td>
+                {user.refundCount} · {formatMillimes(user.refundsMillimes)}
+              </td>
+              {methods.map((method) => (
+                <td key={method}>{formatMillimes(user.payments[method] ?? 0)}</td>
+              ))}
+              <td>
+                <strong>{formatMillimes(user.netMillimes)}</strong>
+              </td>
+              <td>{user.copyCount}</td>
+              <td>{user.trainingCount}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function BreakdownTables({
   taxBreakdown,
   paymentBreakdown,
+  userBreakdown,
 }: {
   taxBreakdown: TaxBreakdownEntry[];
   paymentBreakdown: PaymentBreakdownEntry[];
+  userBreakdown?: UserBreakdownEntry[];
 }) {
   return (
+    <>
     <div className="fiscal-breakdowns">
       <table>
         <thead>
@@ -140,6 +188,13 @@ function BreakdownTables({
         </tbody>
       </table>
     </div>
+    {userBreakdown && userBreakdown.length > 0 ? (
+      <>
+        <h3>Par utilisateur (caissier, vendeur, serveur)</h3>
+        <UserBreakdownTable users={userBreakdown} />
+      </>
+    ) : null}
+    </>
   );
 }
 
@@ -496,6 +551,7 @@ export function FiscalPage() {
           <BreakdownTables
             taxBreakdown={xReport.taxBreakdown}
             paymentBreakdown={xReport.paymentBreakdown}
+            userBreakdown={xReport.userBreakdown}
           />
         </section>
       ) : null}
@@ -558,6 +614,7 @@ export function FiscalPage() {
                         <BreakdownTables
                           taxBreakdown={closure.taxBreakdown}
                           paymentBreakdown={closure.paymentBreakdown}
+                          userBreakdown={closure.userBreakdown}
                         />
                       </td>
                     </tr>

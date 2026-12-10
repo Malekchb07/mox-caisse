@@ -533,6 +533,15 @@ export class SalesRepository {
           }
         }
 
+        // Un remboursement en espèces sort l'argent du tiroir de la session en cours,
+        // même si la vente avait été encaissée lors d'une session précédente.
+        const refundSession =
+          existing.paymentMethod === 'cash'
+            ? await tx.cashRegisterSession.findFirst({
+                where: { companyId, branchId, status: 'open' },
+                select: { id: true },
+              })
+            : null;
         const refund = await tx.refund.create({
           data: {
             saleId: existing.id,
@@ -541,6 +550,7 @@ export class SalesRepository {
             amount: existing.amount,
             reason,
             userId: actorUserId,
+            cashSessionId: refundSession?.id ?? null,
           },
         });
         await tx.sale.update({

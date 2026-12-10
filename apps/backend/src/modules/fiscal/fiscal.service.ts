@@ -33,6 +33,20 @@ import {
 
 type Tx = Prisma.TransactionClient;
 
+export type UserBreakdownEntry = {
+  userId: string | null;
+  name: string;
+  saleCount: number;
+  refundCount: number;
+  copyCount: number;
+  trainingCount: number;
+  salesMillimes: number;
+  refundsMillimes: number;
+  netMillimes: number;
+  /** Net TTC par mode de paiement (millimes). */
+  payments: Record<string, number>;
+};
+
 export type FiscalScope = { companyId: string; branchId: string; userId: string };
 
 export type SaleForFiscal = {
@@ -604,9 +618,32 @@ export class FiscalService implements OnModuleInit {
         | 'totalTtcMillimes'
         | 'taxBreakdown'
         | 'paymentMethod'
+        | 'userId'
       >
     >,
+    userNames: Map<string, string> = new Map(),
   ) {
+    const users = new Map<string, UserBreakdownEntry>();
+    const userEntry = (userId: string | null) => {
+      const key = userId ?? 'unknown';
+      let entry = users.get(key);
+      if (!entry) {
+        entry = {
+          userId,
+          name: userId ? (userNames.get(userId) ?? 'Utilisateur supprimé') : 'Inconnu',
+          saleCount: 0,
+          refundCount: 0,
+          copyCount: 0,
+          trainingCount: 0,
+          salesMillimes: 0,
+          refundsMillimes: 0,
+          netMillimes: 0,
+          payments: {},
+        };
+        users.set(key, entry);
+      }
+      return entry;
+    };
     const taxes = new Map<number, TaxBreakdownEntry>();
     const payments = new Map<string, { method: string; salesMillimes: number; refundsMillimes: number; netMillimes: number }>();
     let saleCount = 0;
@@ -618,11 +655,15 @@ export class FiscalService implements OnModuleInit {
     let refundsTtcMillimes = 0;
 
     for (const record of records) {
+      const user = userEntry(record.userId);
       if (record.ticketType !== 'normal' || record.operationType === 'training') {
-        if (record.ticketType === 'copy') copyCount += 1;
-        else if (record.operationType === 'training') {
+        if (record.ticketType === 'copy') {
+          copyCount += 1;
+          user.copyCount += 1;
+        } else if (record.operationType === 'training') {
           trainingCount += 1;
           trainingTtcMillimes += record.totalTtcMillimes;
+          user.trainingCount += 1;
         }
         continue;
       }
@@ -630,10 +671,17 @@ export class FiscalService implements OnModuleInit {
       if (sign === 1) {
         saleCount += 1;
         salesTtcMillimes += record.totalTtcMillimes;
+        user.saleCount += 1;
+        user.salesMillimes += record.totalTtcMillimes;
       } else {
         refundCount += 1;
         refundsTtcMillimes += record.totalTtcMillimes;
+        user.refundCount += 1;
+        user.refundsMillimes += record.totalTtcMillimes;
       }
+      user.netMillimes = user.salesMillimes - user.refundsMillimes;
+      const userMethod = record.paymentMethod ?? 'unknown';
+      user.payments[userMethod] = (user.payments[userMethod] ?? 0) + sign * record.totalTtcMillimes;
       mergeTaxBreakdowns(taxes, record.taxBreakdown as unknown as TaxBreakdownEntry[], sign);
       const method = record.paymentMethod ?? 'unknown';
       const payment = payments.get(method) ?? { method, salesMillimes: 0, refundsMillimes: 0, netMillimes: 0 };
@@ -659,7 +707,21 @@ export class FiscalService implements OnModuleInit {
       netTaxMillimes: taxBreakdown.reduce((sum, entry) => sum + entry.taxMillimes, 0),
       taxBreakdown,
       paymentBreakdown: [...payments.values()],
+      userBreakdown: [...users.values()].sort((left, right) => left.name.localeCompare(right.name, 'fr')),
     };
+  }
+
+  /** Noms des utilisateurs du journal, figés dans les rapports. */
+  private async userNames(tx: Tx | PrismaService, userIds: Array<string | null>) {
+    const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
+    if (ids.length === 0) return new Map<string, string>();
+    const rows = await tx.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, firstName: true, lastName: true, email: true },
+    });
+    return new Map(
+      rows.map((row) => [row.id, [row.firstName, row.lastName].filter(Boolean).join(' ') || row.email]),
+    );
   }
 
   /** Rapport X : état financier des opérations non encore clôturées, sans écriture. */
@@ -674,7 +736,7 @@ export class FiscalService implements OnModuleInit {
     return {
       generatedAt: new Date().toISOString(),
       businessDate: tunisBusinessDate(new Date()),
-      ...this.aggregate(records),
+      ...this.aggregate(records, await this.userNames(this.prisma, records.map((record) => record.userId))),
       grandTotalMillimes: (sequence?.grandTotalMillimes ?? 0n).toString(),
       oldestUnclosedAt: records[0]?.createdAt.toISOString() ?? null,
     };
@@ -700,7 +762,7 @@ export class FiscalService implements OnModuleInit {
         },
         orderBy: { sequence: 'asc' },
       });
-      const summary = this.aggregate(records);
+      const summary = this.aggregate(records, await this.userNames(tx, records.map((record) => record.userId)));
       const number = sequenceRow.lastClosureNumber + 1;
       const createdAt = new Date();
       const content = {
@@ -737,6 +799,7 @@ export class FiscalService implements OnModuleInit {
           netTaxMillimes: summary.netTaxMillimes,
           taxBreakdown: summary.taxBreakdown,
           paymentBreakdown: summary.paymentBreakdown,
+          userBreakdown: summary.userBreakdown as unknown as Prisma.InputJsonValue,
           grandTotalMillimes: sequenceRow.grandTotalMillimes,
           closedById: scope.userId,
           previousHash: sequenceRow.lastClosureHash,

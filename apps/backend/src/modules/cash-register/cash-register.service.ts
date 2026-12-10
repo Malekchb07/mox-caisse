@@ -29,7 +29,7 @@ export class CashRegisterService {
       orderBy: { openedAt: 'desc' },
     });
     if (!session) return null;
-    return this.toEvent(session, await this.expectedCash(session));
+    return this.toEvent(session, await this.expectedCash(session), await this.summary(session.id));
   }
 
   async history(companyId: string, branchId: string) {
@@ -41,7 +41,11 @@ export class CashRegisterService {
     });
     return Promise.all(
       sessions.map(async (session) =>
-        this.toEvent(session, session.expectedCash ?? (await this.expectedCash(session))),
+        this.toEvent(
+          session,
+          session.expectedCash ?? (await this.expectedCash(session)),
+          await this.summary(session.id),
+        ),
       ),
     );
   }
@@ -108,7 +112,7 @@ export class CashRegisterService {
         },
         include: sessionInclude,
       });
-      return this.toEvent(closed, expectedCash);
+      return this.toEvent(closed, expectedCash, await this.summary(sessionId, tx));
     });
   }
 
@@ -139,9 +143,15 @@ export class CashRegisterService {
     session: SessionWithRelations,
     tx: Prisma.TransactionClient | PrismaService = this.prisma,
   ) {
-    const [payments, movements] = await Promise.all([
+    const [payments, refunds, movements] = await Promise.all([
+      // Les ventes remboursées restent comptées à l'encaissement : la sortie
+      // d'argent est comptée dans la session où le remboursement a eu lieu.
       tx.payment.aggregate({
-        where: { cashSessionId: session.id, method: 'cash', status: 'approved' },
+        where: { cashSessionId: session.id, method: 'cash', status: { in: ['approved', 'refunded'] } },
+        _sum: { amount: true },
+      }),
+      tx.refund.aggregate({
+        where: { cashSessionId: session.id },
         _sum: { amount: true },
       }),
       tx.cashMovement.groupBy({
@@ -152,11 +162,43 @@ export class CashRegisterService {
     ]);
     const cashIn = movements.find((movement) => movement.type === 'cash_in')?._sum.amount ?? 0;
     const cashOut = movements.find((movement) => movement.type === 'cash_out')?._sum.amount ?? 0;
-    return this.roundTnd(session.openingFloat + (payments._sum.amount ?? 0) + cashIn - cashOut);
+    return this.roundTnd(
+      session.openingFloat + (payments._sum.amount ?? 0) - (refunds._sum.amount ?? 0) + cashIn - cashOut,
+    );
   }
 
-  private toEvent(session: SessionWithRelations, expectedCash: number) {
+  /** Encaissements par mode de paiement et remboursements en espèces de la session. */
+  private async summary(sessionId: string, tx: Prisma.TransactionClient | PrismaService = this.prisma) {
+    const [payments, refunds] = await Promise.all([
+      tx.payment.groupBy({
+        by: ['method'],
+        where: { cashSessionId: sessionId, status: { in: ['approved', 'refunded'] } },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      tx.refund.aggregate({
+        where: { cashSessionId: sessionId },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+    ]);
     return {
+      payments: payments.map((row) => ({
+        method: row.method,
+        count: row._count._all,
+        amount: this.roundTnd(row._sum.amount ?? 0),
+      })),
+      cashRefunds: { count: refunds._count._all, amount: this.roundTnd(refunds._sum.amount ?? 0) },
+    };
+  }
+
+  private toEvent(
+    session: SessionWithRelations,
+    expectedCash: number,
+    summary?: Awaited<ReturnType<CashRegisterService['summary']>>,
+  ) {
+    return {
+      summary: summary ?? null,
       id: session.id,
       status: session.status,
       openingFloat: session.openingFloat,

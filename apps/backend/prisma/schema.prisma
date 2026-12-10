@@ -529,6 +529,8 @@ model Refund {
   reason    String
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  /// Session de caisse d'où l'argent est sorti (remboursement en espèces).
+  cashSessionId String?
   createdAt DateTime @default(now())
 
   @@index([companyId, branchId, createdAt])
@@ -659,6 +661,8 @@ model FiscalClosure {
   netTaxMillimes       Int
   taxBreakdown         Json
   paymentBreakdown     Json
+  /// Ventilation par utilisateur (caissier, vendeur, serveur), noms figés à la clôture.
+  userBreakdown        Json                     @default("[]")
   grandTotalMillimes   BigInt
   closedById           String
   previousHash         String

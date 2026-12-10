@@ -31,6 +31,12 @@ const dateTime = new Intl.DateTimeFormat('fr-TN', { dateStyle: 'medium', timeSty
 type PurchaseLineDraft = { productId: string; quantity: string; unitCost: string };
 const emptyPurchaseLine = (): PurchaseLineDraft => ({ productId: '', quantity: '1', unitCost: '' });
 
+const SESSION_METHOD_LABELS: Record<string, string> = {
+  cash: 'Espèces',
+  card: 'Carte',
+  mobile: 'Paiement mobile',
+};
+
 export function OperationsPage() {
   const { token } = useAuth();
   const workspace = useWorkspace();
@@ -267,6 +273,22 @@ export function OperationsPage() {
                 <strong>{money.format(session.expectedCash)}</strong>
               </article>
             </div>
+            {session.summary ? (
+              <div className="metric-row">
+                {session.summary.payments.map((row) => (
+                  <article className="metric-card" key={row.method}>
+                    <span>{SESSION_METHOD_LABELS[row.method] ?? row.method}</span>
+                    <strong>{money.format(row.amount)}</strong>
+                    <small>{row.count} encaissement(s)</small>
+                  </article>
+                ))}
+                <article className="metric-card">
+                  <span>Remboursements en espèces</span>
+                  <strong>{money.format(session.summary.cashRefunds.amount)}</strong>
+                  <small>{session.summary.cashRefunds.count} sortie(s) du tiroir</small>
+                </article>
+              </div>
+            ) : null}
             <form className="product-form" onSubmit={handleMovement}>
               <h3>Entrée ou sortie d’espèces</h3>
               <div className="form-grid">
