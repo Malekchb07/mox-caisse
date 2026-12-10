@@ -57,6 +57,7 @@ export default function ProductFormScreen() {
   const [lowStockThreshold, setLowStockThreshold] = useState(
     String(editingProduct?.lowStockThreshold ?? 5),
   );
+  const [taxRate, setTaxRate] = useState<number>(editingProduct?.taxRate ?? 19);
   const [stockEntry, setStockEntry] = useState('');
   const [stockNote, setStockNote] = useState('');
   const [stockMovements, setStockMovements] = useState<
@@ -199,10 +200,12 @@ export default function ProductFormScreen() {
 
     const common = {
       name: name.trim(),
-      price: Math.round(parsedPrice * 100) / 100,
+      // Le dinar compte 3 décimales (millimes) : ne jamais arrondir au centime.
+      price: Math.round(parsedPrice * 1000) / 1000,
       barcode: cleanBarcode,
       category: category.trim() || undefined,
       lowStockThreshold: parsedThreshold,
+      taxRate,
     };
 
     setIsSaving(true);
@@ -411,6 +414,17 @@ export default function ProductFormScreen() {
             keyboardType="number-pad"
             editable={!editingProduct || canAdjustStock}
           />
+          <Text style={[s.subtitle, { marginBottom: 6 }]}>TVA incluse dans le prix</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {[19, 13, 7, 0].map((rate) => (
+              <Chip
+                key={rate}
+                label={rate === 0 ? 'Exonéré' : `${rate} %`}
+                active={taxRate === rate}
+                onPress={() => setTaxRate(rate)}
+              />
+            ))}
+          </View>
           <TextInput
             style={s.input}
             placeholder="Seuil d’alerte stock (par défaut : 5)"

@@ -25,7 +25,15 @@ const EMPTY_PRODUCT: ProductInput = {
   category: '',
   stock: 0,
   lowStockThreshold: 5,
+  taxRate: 19,
 };
+
+const VAT_RATE_OPTIONS = [
+  { value: 19, label: '19 % — taux normal' },
+  { value: 13, label: '13 %' },
+  { value: 7, label: '7 %' },
+  { value: 0, label: '0 % — exonéré' },
+];
 
 export function ProductsPage() {
   const { token } = useAuth();
@@ -123,6 +131,7 @@ export function ProductsPage() {
       category: product.category ?? '',
       stock: product.stock,
       lowStockThreshold: product.lowStockThreshold,
+      taxRate: product.taxRate ?? 19,
     });
     setImage(null);
     setRemoveImage(false);
@@ -166,9 +175,13 @@ export function ProductsPage() {
       price: Number(form.price),
       stock: form.stock === null || form.stock === undefined ? null : Number(form.stock),
       lowStockThreshold: Number(form.lowStockThreshold),
+      taxRate: Number(form.taxRate),
     };
 
     try {
+      if (Math.round(payload.price * 1000) !== payload.price * 1000) {
+        throw new Error('Le prix ne peut pas dépasser 3 décimales (millimes).');
+      }
       if (!Number.isInteger(payload.lowStockThreshold) || payload.lowStockThreshold < 0) {
         throw new Error('Le seuil d’alerte doit être un entier positif ou nul.');
       }
@@ -502,7 +515,7 @@ export function ProductsPage() {
                 />
               </label>
               <label>
-                Prix (TND)
+                Prix TTC (TND)
                 <input
                   required
                   type="number"
@@ -511,6 +524,19 @@ export function ProductsPage() {
                   value={form.price || ''}
                   onChange={(event) => setForm({ ...form, price: Number(event.target.value) })}
                 />
+              </label>
+              <label>
+                TVA (prix TTC)
+                <select
+                  value={form.taxRate}
+                  onChange={(event) => setForm({ ...form, taxRate: Number(event.target.value) })}
+                >
+                  {VAT_RATE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label>
                 Stock

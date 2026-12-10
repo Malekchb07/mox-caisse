@@ -27,7 +27,7 @@ export async function syncSale(
   sale: SaleRecord,
   ctx: { token: Token; approveSnapshotPrice?: boolean },
 ): Promise<SyncSaleResult> {
-  const items = sale.items.flatMap(({ productId, qty, name, price }) =>
+  const items = sale.items.flatMap(({ productId, qty, name, price, taxRate }) =>
     productId === null
       ? []
       : [
@@ -36,6 +36,7 @@ export async function syncSale(
             quantity: qty,
             expectedProductName: name,
             expectedUnitPrice: price,
+            ...(taxRate !== undefined ? { expectedTaxRate: taxRate } : {}),
           },
         ],
   );

@@ -1,12 +1,12 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
-import { CreateBranchDto } from './branches.dto';
+import { CreateBranchDto, UpdateBranchDto } from './branches.dto';
 import { BranchesService } from './branches.service';
 
-type AuthenticatedRequest = { user: { companyId: string } };
+type AuthenticatedRequest = { user: { companyId: string; id: string } };
 
 @ApiTags('branches')
 @ApiBearerAuth()
@@ -24,5 +24,16 @@ export class BranchesController {
   @Post()
   create(@Body() input: CreateBranchDto, @Req() request: AuthenticatedRequest) {
     return this.branchesService.create(request.user.companyId, input);
+  }
+
+  /** Paramètres fiscaux et matériels : réservés au propriétaire. */
+  @Roles('owner')
+  @Patch(':id')
+  update(
+    @Param('id') id: string,
+    @Body() input: UpdateBranchDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.branchesService.update(request.user.companyId, id, input, request.user.id);
   }
 }

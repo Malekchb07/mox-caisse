@@ -6,7 +6,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import { UpdateCompanyDto } from './companies.dto';
 import { CompaniesService } from './companies.service';
 
-type AuthenticatedRequest = { user: { companyId: string } };
+type AuthenticatedRequest = { user: { companyId: string; id: string } };
 
 @ApiTags('companies')
 @ApiBearerAuth()
@@ -24,6 +24,6 @@ export class CompaniesController {
   @Roles('owner')
   @Patch('current')
   update(@Body() input: UpdateCompanyDto, @Req() request: AuthenticatedRequest) {
-    return this.companiesService.update(request.user.companyId, input);
+    return this.companiesService.update(request.user.companyId, input, request.user.id);
   }
 }

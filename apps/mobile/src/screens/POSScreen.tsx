@@ -195,6 +195,7 @@ export default function POSScreen() {
         name: item.name,
         price: item.price,
         qty: item.qty,
+        taxRate: item.taxRate,
       })),
       subtotal,
       discount: discount || undefined,

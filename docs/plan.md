@@ -178,9 +178,13 @@ Aucune directive de migration de framework n’est applicable. Les incréments c
 
 **Tâches**
 
-- [ ] T032 [Plan:9.1] Sélectionner le protocole et les périphériques d’impression pris en charge puis implémenter découverte, état, test et impression dans `apps/mobile/src/`.
-- [ ] T033 [Plan:9.1] Valider les obligations fiscales/comptables en Tunisie avec le propriétaire métier et formaliser leurs contrats avant tout code d’intégration.
-- [ ] T034 [Plan:9.1] Implémenter les exports ou adaptateurs approuvés et leurs validations dans `apps/backend/src/modules/`.
+- [x] T032 [Plan:9.1] Impression ESC/POS (80/58 mm, QR natif) : navigateur Windows, imprimante réseau 9100 et flux binaire réutilisable pour le Bluetooth. Le module Bluetooth mobile natif reste à faire.
+- [x] T033 [Plan:9.1] Obligations formalisées à partir du décret 2019-1126 dans [fiscalite-nacef.md](./fiscalite-nacef.md). Le cahier des charges NACEF (réservé aux fournisseurs accrédités) et les taux de TVA par activité restent à valider.
+- [x] T034 [Plan:9.1] Journal fiscal inaltérable et chaîné, TVA par produit, tickets numérotés (vente, remboursement, copie), rapports X/Z, vérification d’intégrité, traces et alarmes, file de transmission prête pour la passerelle homologuée (`apps/backend/src/modules/fiscal/`).
+- [ ] T035 [Plan:9.1] Adaptateur du protocole officiel NACEF (signature par certificat, format du QR code) après accréditation sur homologation.nacef.tn.
+- [ ] T036 [Plan:9.1] Mode formation (article 5) dans l’interface, et impression Bluetooth native sur mobile.
+
+**Validation** : test d’intégration `fiscal.integration.test.js` contre PostgreSQL couvrant la numérotation, le calcul TVA/remise en millimes, la répétition idempotente, la date future refusée, le remboursement, la copie, les rapports X/Z, le refus des modifications et suppressions par la base, et la détection d’une suppression frauduleuse. Builds backend/web et typecheck de tous les workspaces exécutés ; tickets web vérifiés dans le navigateur.
 
 ## Structure de projet concernée
 

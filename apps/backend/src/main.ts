@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 
 import { getProductImageDirectory } from './modules/products/product-images.storage';
 import { AppModule } from './app.module';
+import { getJwtSecret } from './modules/auth/jwt-secret';
 
 dotenv.config({ path: resolve(process.cwd(), '.env') });
 if (!process.env.DATABASE_URL) {
@@ -15,12 +16,17 @@ if (!process.env.DATABASE_URL) {
 }
 
 async function bootstrap(): Promise<void> {
+  // Échoue immédiatement si la configuration de sécurité est incomplète en production.
+  getJwtSecret();
   const app = await NestFactory.create(AppModule);
 
   app.use(helmet());
   app.use('/uploads/products', express.static(getProductImageDirectory(), { index: false }));
+  const allowedOrigins = process.env.CORS_ORIGINS?.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: true,
+    origin: allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : true,
     credentials: true,
   });
   app.useGlobalPipes(

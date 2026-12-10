@@ -15,6 +15,7 @@ const productSelect = {
   category: true,
   stock: true,
   lowStockThreshold: true,
+  taxRate: true,
   imageUrl: true,
 } satisfies Prisma.ProductSelect;
 

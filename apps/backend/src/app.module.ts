@@ -7,6 +7,7 @@ import { BranchesModule } from './modules/branches/branches.module';
 import { CompaniesModule } from './modules/companies/companies.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { FiscalModule } from './modules/fiscal/fiscal.module';
 import { HospitalityModule } from './modules/hospitality/hospitality.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
@@ -22,6 +23,7 @@ import { UsersModule } from './modules/users/users.module';
 @Module({
   imports: [
     PrismaModule,
+    FiscalModule,
     AuthModule,
     UsersModule,
     RolesModule,

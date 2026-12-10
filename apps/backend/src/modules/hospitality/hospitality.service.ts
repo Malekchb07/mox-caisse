@@ -7,6 +7,7 @@ import {
 import { PaymentEvent, SaleEvent } from '@caisse/types';
 import { Prisma, StockMovementReason } from '@prisma/client';
 
+import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CloseHospitalityOrderDto,
@@ -39,7 +40,10 @@ type TicketWithRelations = Prisma.KitchenTicketGetPayload<{ include: typeof tick
 
 @Injectable()
 export class HospitalityService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fiscal: FiscalService,
+  ) {}
 
   async findTables(companyId: string, branchId: string) {
     const branch = await this.prisma.branch.findFirst({
@@ -305,7 +309,16 @@ export class HospitalityService {
           where: { id: order.saleId },
           include: { items: true, refund: true },
         });
-        if (existingSale) return this.saleEvent(existingSale);
+        if (existingSale) {
+          const tickets = await tx.fiscalRecord.findMany({
+            where: { saleId: existingSale.id, ticketType: 'normal' },
+            orderBy: { sequence: 'asc' },
+          });
+          return this.saleEvent(
+            existingSale,
+            tickets.map((record) => this.fiscal.toSummary(record)),
+          );
+        }
       }
       if (order.status !== 'open') throw new ConflictException('Cette commande est déjà clôturée.');
 
@@ -362,6 +375,12 @@ export class HospitalityService {
       const subtotal = this.roundTnd(
         items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
       );
+      const amountReceived = input.paymentMethod === 'cash' ? input.amountReceived : undefined;
+      if (amountReceived !== undefined && amountReceived < subtotal) {
+        throw new BadRequestException('Le montant reçu est inférieur au total de la commande.');
+      }
+      const change =
+        amountReceived === undefined ? undefined : this.roundTnd(amountReceived - subtotal);
       const sale = await tx.sale.create({
         data: {
           companyId: scope.companyId,
@@ -371,6 +390,8 @@ export class HospitalityService {
           amount: subtotal,
           currency: 'TND',
           paymentMethod: input.paymentMethod,
+          amountReceived,
+          change,
           status: 'completed',
           items: {
             create: items.map((item) => {
@@ -382,6 +403,7 @@ export class HospitalityService {
                 unitPrice: item.unitPrice,
                 quantity: item.quantity,
                 lineTotal: this.roundTnd(item.unitPrice * item.quantity),
+                taxRate: product?.taxRate ?? 19,
                 stockTrackedAtSale: product !== undefined && product.stock !== null,
               };
             }),
@@ -417,7 +439,8 @@ export class HospitalityService {
           ...(cashSession ? { cashSessionId: cashSession.id } : {}),
         },
       });
-      const event = this.saleEvent(sale);
+      const fiscalTicket = await this.fiscal.recordSale(tx, sale, scope.userId);
+      const event = this.saleEvent(sale, [fiscalTicket]);
       const paymentEvent: PaymentEvent = {
         id: payment.id,
         saleId: payment.saleId,
@@ -529,7 +552,8 @@ export class HospitalityService {
     };
   }
 
-  private saleEvent(sale: {
+  private saleEvent(
+    sale: {
     id: string;
     companyId: string;
     branchId: string;
@@ -562,7 +586,9 @@ export class HospitalityService {
       userId: string;
       createdAt: Date;
     } | null;
-  }): SaleEvent {
+    },
+    fiscalTickets: FiscalTicketSummary[] = [],
+  ): SaleEvent {
     return {
       id: sale.id,
       companyId: sale.companyId,
@@ -602,6 +628,7 @@ export class HospitalityService {
         quantity: item.quantity,
         lineTotal: item.lineTotal,
       })),
+      ...(fiscalTickets.length > 0 ? { fiscalTickets } : {}),
     };
   }
 

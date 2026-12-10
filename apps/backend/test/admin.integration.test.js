@@ -9,6 +9,7 @@ const { ValidationPipe } = require('@nestjs/common');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
 const { AppModule } = require('../dist/apps/backend/src/app.module');
+const { purgeFiscal } = require('./fiscal-test-utils');
 
 const prisma = new PrismaClient();
 const jwtSecret = process.env.JWT_SECRET ?? 'dev-signing-secret';
@@ -297,6 +298,7 @@ test(
       createdUserIds.splice(0, createdUserIds.length);
     } finally {
       if (serverStarted) await app.close();
+      await purgeFiscal(prisma, [companyId, foreignCompanyId]);
       await prisma.userRole.deleteMany({
         where: { userId: { in: [ownerId, managerId, cashierId, ...createdUserIds] } },
       });

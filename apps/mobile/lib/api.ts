@@ -1,6 +1,8 @@
 import Constants from 'expo-constants';
 import type {
   DiningTableEvent,
+  FiscalTicket,
+  FiscalTicketRef,
   HospitalityOrderEvent,
   KitchenTicketEvent,
   SaleEvent,
@@ -37,7 +39,7 @@ export type LoginResponse = {
 
 export type ProductPayload = Pick<
   Product,
-  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold'
+  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold' | 'taxRate'
 >;
 export type ProductUpdatePayload = Omit<ProductPayload, 'stock'>;
 export type StockMovement = StockMovementEvent;
@@ -64,6 +66,7 @@ export type CreateSalePayload = {
     quantity: number;
     expectedProductName: string;
     expectedUnitPrice: number;
+    expectedTaxRate?: number;
   }>;
 };
 
@@ -103,7 +106,9 @@ export type SaleResponse = {
     unitPrice: number;
     quantity: number;
     lineTotal: number;
+    taxRate?: number;
   }>;
+  fiscalTickets?: FiscalTicketRef[];
 };
 
 export type ClientPayload = Pick<Client, 'name' | 'phone' | 'email'>;
@@ -533,6 +538,7 @@ export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRe
       name: item.productName,
       price: item.unitPrice,
       qty: item.quantity,
+      taxRate: item.taxRate,
     })),
     subtotal: sale.subtotal,
     discount: sale.discount || undefined,
@@ -548,5 +554,26 @@ export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRe
     syncState: 'synced',
     syncError: undefined,
     priceConflict: false,
+    fiscalTickets: sale.fiscalTickets,
   };
+}
+
+/** Ticket fiscal complet (lignes, mentions, QR code) émis par le serveur. */
+export async function getFiscalTicket(recordId: string, token: string): Promise<FiscalTicket> {
+  const response = await fetchApi(`/fiscal/records/${encodeURIComponent(recordId)}/ticket?width=32`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de charger le ticket fiscal.');
+  return (await response.json()) as FiscalTicket;
+}
+
+/** Réimpression : le serveur émet une copie avec un nouveau numéro. */
+export async function createFiscalCopy(recordId: string, token: string): Promise<FiscalTicketRef> {
+  const response = await fetchApi(`/fiscal/records/${encodeURIComponent(recordId)}/copies`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de créer la copie du ticket.');
+  return (await response.json()) as FiscalTicketRef;
 }

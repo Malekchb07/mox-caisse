@@ -387,6 +387,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         barcode: product.barcode,
         category: product.category,
         lowStockThreshold: product.lowStockThreshold,
+        taxRate: product.taxRate,
       },
       token,
     );
@@ -762,16 +763,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
         name: item.productName,
         price: item.unitPrice,
         qty: item.quantity,
+        taxRate: item.taxRate,
       })),
       subtotal: sale.subtotal,
       discount: sale.discount,
       total: sale.amount,
       paymentMethod: paymentLabel,
+      amountReceived: sale.amountReceived,
+      change: sale.change,
       date: sale.createdAt,
       time: date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: sale.status,
       synced: true,
       syncState: 'synced',
+      fiscalTickets: sale.fiscalTickets,
     };
     const persistedSale = await saveLocalSale(localSale, saleScope, 'synced');
     setSales((current) => [

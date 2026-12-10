@@ -42,7 +42,9 @@ export const formatDateTime = (iso: string) =>
 export function buildReceiptText(sale: SaleRecord, companyName: string) {
   const lines = [
     companyName,
-    `Ticket #${sale.id}`,
+    sale.fiscalTickets?.[0]
+      ? `Ticket fiscal N° ${sale.fiscalTickets[0].ticketNumber}`
+      : `Ticket provisoire #${sale.id} (non fiscal)`,
     formatDateTime(sale.date),
     `Client : ${sale.customer}`,
     '--------------------------------',

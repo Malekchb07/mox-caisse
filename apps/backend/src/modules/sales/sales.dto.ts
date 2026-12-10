@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsDateString,
   IsIn,
@@ -10,6 +11,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Max,
   MaxLength,
   Min,
   ValidateIf,
@@ -25,6 +27,7 @@ export class CreateSaleItemDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100000)
   quantity = 1;
 
   @ValidateIf((_object, value) => value !== undefined)
@@ -35,14 +38,20 @@ export class CreateSaleItemDto {
 
   @ValidateIf((_object, value) => value !== undefined)
   @Type(() => Number)
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   expectedUnitPrice?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Type(() => Number)
+  @IsIn([0, 7, 13, 19])
+  expectedTaxRate?: number;
 }
 
 export class CreateSaleDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(64)
   id = '';
 
   @IsOptional()
@@ -58,7 +67,7 @@ export class CreateSaleDto {
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   discount = 0;
 
@@ -67,7 +76,7 @@ export class CreateSaleDto {
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   amountReceived?: number;
 
@@ -78,6 +87,7 @@ export class CreateSaleDto {
   @ValidateNested({ each: true })
   @Type(() => CreateSaleItemDto)
   @ArrayMinSize(1)
+  @ArrayMaxSize(500)
   items: CreateSaleItemDto[] = [];
 }
 

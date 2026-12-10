@@ -6,6 +6,8 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsNumber,
+  IsOptional,
   IsString,
   MaxLength,
   Min,
@@ -52,4 +54,10 @@ export class UpdateKitchenTicketDto {
 export class CloseHospitalityOrderDto {
   @IsIn(['cash', 'card', 'mobile'])
   paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  amountReceived?: number;
 }

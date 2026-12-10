@@ -1,5 +1,7 @@
 import type {
   BusinessType,
+  FiscalTicket,
+  FiscalTicketRef,
   KitchenTicketEvent,
   SaleEvent,
   SalePageEvent,
@@ -22,6 +24,8 @@ export type Product = {
   category: string | null;
   stock: number | null;
   lowStockThreshold: number;
+  /** Taux de TVA (%) ; le prix est TTC. */
+  taxRate: number;
   imageUrl: string | null;
 };
 
@@ -122,6 +126,10 @@ export type AdminBranch = {
   companyId: string;
   name: string;
   businessType: BusinessType | null;
+  address?: string | null;
+  fiscalModuleId?: string | null;
+  cashRegisterId?: string | null;
+  receiptPrinterHost?: string | null;
 };
 
 export type AdminCompany = {
@@ -129,6 +137,120 @@ export type AdminCompany = {
   code: string | null;
   name: string;
   businessType: BusinessType;
+  legalName?: string | null;
+  tradeName?: string | null;
+  taxId?: string | null;
+  address?: string | null;
+  phone?: string | null;
+};
+
+export type FiscalIdentityInput = {
+  legalName?: string | null;
+  tradeName?: string | null;
+  taxId?: string | null;
+  address?: string | null;
+  phone?: string | null;
+};
+
+export type FiscalDeviceInput = {
+  address?: string | null;
+  fiscalModuleId?: string | null;
+  cashRegisterId?: string | null;
+  receiptPrinterHost?: string | null;
+};
+
+export type TaxBreakdownEntry = {
+  rate: number;
+  ttcMillimes: number;
+  htMillimes: number;
+  taxMillimes: number;
+};
+
+export type PaymentBreakdownEntry = {
+  method: string;
+  salesMillimes: number;
+  refundsMillimes: number;
+  netMillimes: number;
+};
+
+export type FiscalReportSummary = {
+  firstSequence: number | null;
+  lastSequence: number | null;
+  recordCount: number;
+  saleCount: number;
+  refundCount: number;
+  copyCount: number;
+  salesTtcMillimes: number;
+  refundsTtcMillimes: number;
+  netTtcMillimes: number;
+  netHtMillimes: number;
+  netTaxMillimes: number;
+  taxBreakdown: TaxBreakdownEntry[];
+  paymentBreakdown: PaymentBreakdownEntry[];
+  grandTotalMillimes: string;
+};
+
+export type FiscalXReport = FiscalReportSummary & {
+  generatedAt: string;
+  businessDate: string;
+  oldestUnclosedAt: string | null;
+};
+
+export type FiscalClosure = FiscalReportSummary & {
+  id: string;
+  number: number;
+  businessDate: string;
+  closedById: string;
+  hash: string;
+  previousHash: string;
+  transmissionStatus: string;
+  createdAt: string;
+};
+
+export type FiscalComplianceStatus = {
+  compliant: boolean;
+  checks: Array<{ code: string; ok: boolean; label: string }>;
+  lastSequence: number;
+  grandTotalMillimes: string;
+  lastClosure: { number: number; businessDate: string; createdAt: string } | null;
+  oldestUnclosedAt: string | null;
+  pendingTransmissions: number;
+  transmissionGateway: string | null;
+};
+
+export type FiscalRecordRow = {
+  id: string;
+  ticketNumber: string;
+  sequence: number;
+  operationType: 'sale' | 'refund' | 'training';
+  ticketType: 'normal' | 'copy' | 'proforma';
+  saleId: string | null;
+  operationAt: string;
+  createdAt: string;
+  totalTtcMillimes: number;
+  totalTaxMillimes: number;
+  paymentMethod: string | null;
+  hash: string;
+  closureId: string | null;
+  transmissionStatus: string;
+};
+
+export type FiscalVerification = {
+  valid: boolean;
+  checkedRecords: number;
+  checkedClosures: number;
+  lastSequence: number;
+  anomalies: Array<{ kind: string; sequence?: number; number?: number; detail: string }>;
+  verifiedAt: string;
+};
+
+export type FiscalAuditEvent = {
+  id: string;
+  type: string;
+  severity: 'info' | 'warning' | 'alarm';
+  userId: string | null;
+  details: Record<string, unknown>;
+  createdAt: string;
 };
 
 export type AdminPermission = { id: string; code: string; description: string | null };
@@ -388,4 +510,49 @@ export function getProductImageUrl(imageUrl: string | null): string | undefined 
   return /^https?:\/\//i.test(imageUrl)
     ? imageUrl
     : `${API_BASE_URL}${imageUrl.startsWith('/') ? '' : '/'}${imageUrl}`;
+}
+
+export const updateFiscalIdentity = (token: string, input: FiscalIdentityInput) =>
+  apiRequest<AdminCompany>('/companies/current', token, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+
+export const updateBranchFiscalDevice = (token: string, branchId: string, input: FiscalDeviceInput) =>
+  apiRequest<AdminBranch>(`/branches/${branchId}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+
+export const getFiscalStatus = (token: string) =>
+  apiRequest<FiscalComplianceStatus>('/fiscal/status', token);
+export const getFiscalXReport = (token: string) => apiRequest<FiscalXReport>('/fiscal/reports/x', token);
+export const getFiscalClosures = (token: string) =>
+  apiRequest<FiscalClosure[]>('/fiscal/closures', token);
+export const getFiscalClosure = (token: string, id: string) =>
+  apiRequest<FiscalClosure>(`/fiscal/closures/${id}`, token);
+export const closeFiscalDay = (token: string) =>
+  apiRequest<FiscalClosure>('/fiscal/closures', token, { method: 'POST' });
+export const verifyFiscalChain = (token: string) =>
+  apiRequest<FiscalVerification>('/fiscal/verify', token, { method: 'POST' });
+export const getFiscalAudit = (token: string) =>
+  apiRequest<FiscalAuditEvent[]>('/fiscal/audit', token);
+export const getFiscalRecords = (token: string, page = 1) =>
+  apiRequest<{ items: FiscalRecordRow[]; total: number; page: number; pageSize: number }>(
+    `/fiscal/records?page=${page}&pageSize=50`,
+    token,
+  );
+export const getFiscalTicket = (token: string, recordId: string, width = 48) =>
+  apiRequest<FiscalTicket>(`/fiscal/records/${recordId}/ticket?width=${width}`, token);
+export const createFiscalCopy = (token: string, recordId: string) =>
+  apiRequest<FiscalTicketRef>(`/fiscal/records/${recordId}/copies`, token, { method: 'POST' });
+export const printFiscalTicketOnNetwork = (token: string, recordId: string) =>
+  apiRequest<{ printed: boolean }>(`/fiscal/records/${recordId}/print`, token, { method: 'POST' });
+
+export function formatMillimes(millimes: number | string): string {
+  const value = typeof millimes === 'string' ? Number(millimes) : millimes;
+  return `${(value / 1000).toLocaleString('fr-TN', {
+    minimumFractionDigits: 3,
+    maximumFractionDigits: 3,
+  })} TND`;
 }

@@ -8,6 +8,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import jwt from 'jsonwebtoken';
 
+import { getJwtSecret } from './jwt-secret';
 import { PERMISSIONS_KEY } from './permissions.decorator';
 
 @Injectable()
@@ -50,12 +51,16 @@ export class PermissionsGuard implements CanActivate {
     }
 
     try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET ?? 'dev-signing-secret') as {
+      const payload = jwt.verify(token, getJwtSecret()) as {
+        type?: string;
         id: string;
         email: string;
         roles: string[];
         permissions: string[];
       };
+      if (payload.type === 'refresh') {
+        throw new UnauthorizedException('Refresh token cannot be used as access token');
+      }
 
       return {
         id: payload.id,

@@ -14,7 +14,7 @@ export class OutboxTransportService {
       throw new Error(`Unsupported entity type ${entityType}`);
     }
 
-    if (!['sale.created', 'payment.created', 'sale', 'payment'].includes(eventType)) {
+    if (!['sale.created', 'sale.refunded', 'payment.created', 'sale', 'payment'].includes(eventType)) {
       throw new Error(`Unsupported event type ${eventType}`);
     }
 

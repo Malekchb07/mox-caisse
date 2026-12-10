@@ -1,0 +1,628 @@
+import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+
+import { BackofficeLayout } from '../components/BackofficeLayout';
+import { useAuth, useWorkspace } from '../auth/AuthContext';
+import {
+  AdminBranch,
+  AdminCompany,
+  closeFiscalDay,
+  FiscalAuditEvent,
+  FiscalClosure,
+  FiscalComplianceStatus,
+  FiscalRecordRow,
+  FiscalVerification,
+  FiscalXReport,
+  formatMillimes,
+  getAdminBranches,
+  getAdminCompany,
+  getFiscalAudit,
+  getFiscalClosures,
+  getFiscalRecords,
+  getFiscalStatus,
+  getFiscalXReport,
+  TaxBreakdownEntry,
+  PaymentBreakdownEntry,
+  updateBranchFiscalDevice,
+  updateFiscalIdentity,
+  verifyFiscalChain,
+} from '../lib/api';
+
+const PAYMENT_LABELS: Record<string, string> = {
+  cash: 'Espèces',
+  card: 'Carte',
+  mobile: 'Mobile',
+};
+
+const OPERATION_LABELS: Record<string, string> = {
+  sale: 'Vente',
+  refund: 'Remboursement',
+  training: 'Formation',
+};
+
+const TRANSMISSION_LABELS: Record<string, string> = {
+  not_configured: 'Non configurée',
+  pending: 'En attente',
+  transmitted: 'Transmise',
+  failed: 'Échec',
+};
+
+const AUDIT_LABELS: Record<string, string> = {
+  ticket_copy: 'Réimpression (copie)',
+  daily_closure: 'Clôture journalière',
+  chain_verification: 'Vérification d’intégrité',
+  fiscal_identity_changed: 'Identité fiscale modifiée',
+  fiscal_device_changed: 'Module fiscal / caisse modifié',
+  late_offline_sale: 'Vente hors ligne synchronisée en retard',
+  offline_price_override: 'Prix hors ligne validé par un responsable',
+  transmission_failure: 'Échec de transmission',
+};
+
+function formatDateTime(value: string): string {
+  return new Intl.DateTimeFormat('fr-TN', { dateStyle: 'medium', timeStyle: 'short' }).format(
+    new Date(value),
+  );
+}
+
+function BreakdownTables({
+  taxBreakdown,
+  paymentBreakdown,
+}: {
+  taxBreakdown: TaxBreakdownEntry[];
+  paymentBreakdown: PaymentBreakdownEntry[];
+}) {
+  return (
+    <div className="fiscal-breakdowns">
+      <table>
+        <thead>
+          <tr>
+            <th>Taux TVA</th>
+            <th>Base HT</th>
+            <th>TVA</th>
+            <th>TTC</th>
+          </tr>
+        </thead>
+        <tbody>
+          {taxBreakdown.map((entry) => (
+            <tr key={entry.rate}>
+              <td>{entry.rate} %</td>
+              <td>{formatMillimes(entry.htMillimes)}</td>
+              <td>{formatMillimes(entry.taxMillimes)}</td>
+              <td>{formatMillimes(entry.ttcMillimes)}</td>
+            </tr>
+          ))}
+          {taxBreakdown.length === 0 ? (
+            <tr>
+              <td colSpan={4} className="cell-muted">
+                Aucune opération.
+              </td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      <table>
+        <thead>
+          <tr>
+            <th>Paiement</th>
+            <th>Ventes</th>
+            <th>Remboursements</th>
+            <th>Net</th>
+          </tr>
+        </thead>
+        <tbody>
+          {paymentBreakdown.map((entry) => (
+            <tr key={entry.method}>
+              <td>{PAYMENT_LABELS[entry.method] ?? entry.method}</td>
+              <td>{formatMillimes(entry.salesMillimes)}</td>
+              <td>{formatMillimes(entry.refundsMillimes)}</td>
+              <td>{formatMillimes(entry.netMillimes)}</td>
+            </tr>
+          ))}
+          {paymentBreakdown.length === 0 ? (
+            <tr>
+              <td colSpan={4} className="cell-muted">
+                Aucun paiement.
+              </td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function FiscalPage() {
+  const { token } = useAuth();
+  const workspace = useWorkspace();
+  const roles = workspace.user.roles;
+  const isOwner = roles.includes('owner');
+  const canClose = roles.includes('owner') || roles.includes('manager');
+
+  const [status, setStatus] = useState<FiscalComplianceStatus | null>(null);
+  const [xReport, setXReport] = useState<FiscalXReport | null>(null);
+  const [closures, setClosures] = useState<FiscalClosure[]>([]);
+  const [records, setRecords] = useState<FiscalRecordRow[]>([]);
+  const [audit, setAudit] = useState<FiscalAuditEvent[]>([]);
+  const [verification, setVerification] = useState<FiscalVerification | null>(null);
+  const [company, setCompany] = useState<AdminCompany | null>(null);
+  const [branch, setBranch] = useState<AdminBranch | null>(null);
+  const [expandedClosure, setExpandedClosure] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const [nextStatus, nextX, nextClosures, nextRecords, nextAudit] = await Promise.all([
+        getFiscalStatus(token),
+        getFiscalXReport(token),
+        getFiscalClosures(token),
+        getFiscalRecords(token),
+        getFiscalAudit(token),
+      ]);
+      setStatus(nextStatus);
+      setXReport(nextX);
+      setClosures(nextClosures);
+      setRecords(nextRecords.items);
+      setAudit(nextAudit);
+      if (canClose) {
+        const [nextCompany, branches] = await Promise.all([
+          getAdminCompany(token),
+          getAdminBranches(token),
+        ]);
+        setCompany(nextCompany);
+        setBranch(branches.find((item) => item.id === workspace.branch.id) ?? null);
+      }
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Chargement impossible.');
+    } finally {
+      setLoading(false);
+    }
+  }, [token, canClose, workspace.branch.id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      setMessage(await action());
+      await load();
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : 'Opération impossible.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const closeDay = () => {
+    if (
+      !window.confirm(
+        'Clôturer la journée ? Le rapport Z est définitif et ne pourra plus être modifié.',
+      )
+    ) {
+      return;
+    }
+    void run(async () => {
+      const closure = await closeFiscalDay(token);
+      return `Clôture n° ${closure.number} du ${closure.businessDate} enregistrée.`;
+    });
+  };
+
+  const verify = () =>
+    void run(async () => {
+      const result = await verifyFiscalChain(token);
+      setVerification(result);
+      return result.valid
+        ? `Journal intègre : ${result.checkedRecords} ticket(s) et ${result.checkedClosures} clôture(s) vérifiés.`
+        : `ALERTE : ${result.anomalies.length} anomalie(s) détectée(s) dans le journal fiscal.`;
+    });
+
+  const saveIdentity = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!company || !branch) return;
+    const data = new FormData(event.currentTarget);
+    const text = (name: string) => String(data.get(name) ?? '').trim() || null;
+    void run(async () => {
+      await updateFiscalIdentity(token, {
+        legalName: text('legalName'),
+        tradeName: text('tradeName'),
+        taxId: text('taxId'),
+        address: text('companyAddress'),
+        phone: text('phone'),
+      });
+      await updateBranchFiscalDevice(token, branch.id, {
+        address: text('branchAddress'),
+        fiscalModuleId: text('fiscalModuleId'),
+        cashRegisterId: text('cashRegisterId'),
+        receiptPrinterHost: text('receiptPrinterHost'),
+      });
+      return 'Identité fiscale enregistrée. Chaque modification est tracée dans le journal d’audit.';
+    });
+  };
+
+  return (
+    <BackofficeLayout>
+      <div className="page-heading">
+        <div>
+          <p className="eyebrow">Fiscalité</p>
+          <h1>Conformité fiscale</h1>
+          <p className="muted">
+            Journal inaltérable, rapports X/Z et préparation à l’homologation NACEF (décret
+            2019-1126).
+          </p>
+        </div>
+        <button
+          type="button"
+          className="secondary-button refresh-button"
+          onClick={() => void load()}
+          disabled={loading}
+        >
+          ↻ Actualiser
+        </button>
+      </div>
+
+      {error ? <div className="notice error-notice">{error}</div> : null}
+      {message ? <div className="notice">{message}</div> : null}
+
+      {status ? (
+        <section className="metric-row">
+          <article className="metric-card">
+            <span>État de conformité</span>
+            <strong className={status.compliant ? 'fiscal-ok' : 'fiscal-ko'}>
+              {status.compliant ? 'Conforme' : 'À compléter'}
+            </strong>
+            <small>
+              {status.checks.filter((check) => check.ok).length} / {status.checks.length} contrôles
+            </small>
+          </article>
+          <article className="metric-card">
+            <span>Dernier ticket</span>
+            <strong>{String(status.lastSequence).padStart(8, '0')}</strong>
+            <small>Grand total {formatMillimes(status.grandTotalMillimes)}</small>
+          </article>
+          <article className="metric-card">
+            <span>Dernière clôture Z</span>
+            <strong>{status.lastClosure ? `n° ${status.lastClosure.number}` : '—'}</strong>
+            <small>{status.lastClosure?.businessDate ?? 'Aucune clôture'}</small>
+          </article>
+          <article className="metric-card">
+            <span>Transmission</span>
+            <strong>{status.transmissionGateway ? 'Active' : 'Non configurée'}</strong>
+            <small>{status.pendingTransmissions} élément(s) non transmis</small>
+          </article>
+        </section>
+      ) : null}
+
+      {status ? (
+        <section className="panel">
+          <div className="panel-toolbar">
+            <div>
+              <h2>Contrôles de conformité</h2>
+              <p className="muted">
+                La transmission officielle exige l’homologation de la caisse et l’accréditation du
+                fournisseur auprès du ministère des Finances (homologation.nacef.tn).
+              </p>
+            </div>
+          </div>
+          <ul className="compliance-list">
+            {status.checks.map((check) => (
+              <li key={check.code} className={check.ok ? 'check-ok' : 'check-ko'}>
+                <span aria-hidden="true">{check.ok ? '✓' : '!'}</span> {check.label}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {xReport ? (
+        <section className="panel">
+          <div className="panel-toolbar">
+            <div>
+              <h2>Journée en cours (rapport X)</h2>
+              <p className="muted">
+                {xReport.recordCount} ticket(s) non clôturé(s)
+                {xReport.oldestUnclosedAt
+                  ? ` depuis le ${formatDateTime(xReport.oldestUnclosedAt)}`
+                  : ''}
+              </p>
+            </div>
+            {canClose ? (
+              <button type="button" className="primary-button" onClick={closeDay} disabled={busy}>
+                Clôturer la journée (Z)
+              </button>
+            ) : null}
+          </div>
+          <div className="metric-row">
+            <article className="metric-card">
+              <span>Ventes</span>
+              <strong>{formatMillimes(xReport.salesTtcMillimes)}</strong>
+              <small>{xReport.saleCount} ticket(s)</small>
+            </article>
+            <article className="metric-card">
+              <span>Remboursements</span>
+              <strong>{formatMillimes(xReport.refundsTtcMillimes)}</strong>
+              <small>{xReport.refundCount} ticket(s)</small>
+            </article>
+            <article className="metric-card">
+              <span>Net TTC</span>
+              <strong>{formatMillimes(xReport.netTtcMillimes)}</strong>
+              <small>dont TVA {formatMillimes(xReport.netTaxMillimes)}</small>
+            </article>
+            <article className="metric-card">
+              <span>Copies</span>
+              <strong>{xReport.copyCount}</strong>
+              <small>réimpressions</small>
+            </article>
+          </div>
+          <BreakdownTables
+            taxBreakdown={xReport.taxBreakdown}
+            paymentBreakdown={xReport.paymentBreakdown}
+          />
+        </section>
+      ) : null}
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Clôtures journalières (rapports Z)</h2>
+            <p className="muted">Chaque clôture est chaînée à la précédente et non modifiable.</p>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>N°</th>
+                <th>Journée</th>
+                <th>Tickets</th>
+                <th>Net TTC</th>
+                <th>TVA</th>
+                <th>Empreinte</th>
+                <th>Transmission</th>
+              </tr>
+            </thead>
+            <tbody>
+              {closures.map((closure) => (
+                <Fragment key={closure.id}>
+                  <tr>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() =>
+                          setExpandedClosure((current) =>
+                            current === closure.id ? null : closure.id,
+                          )
+                        }
+                      >
+                        Z{String(closure.number).padStart(4, '0')}
+                      </button>
+                    </td>
+                    <td>{closure.businessDate}</td>
+                    <td>{closure.recordCount}</td>
+                    <td className="price-cell">{formatMillimes(closure.netTtcMillimes)}</td>
+                    <td>{formatMillimes(closure.netTaxMillimes)}</td>
+                    <td className="cell-muted mono">{closure.hash.slice(0, 12)}</td>
+                    <td>{TRANSMISSION_LABELS[closure.transmissionStatus] ?? closure.transmissionStatus}</td>
+                  </tr>
+                  {expandedClosure === closure.id ? (
+                    <tr>
+                      <td colSpan={7}>
+                        <p className="muted">
+                          Tickets {closure.firstSequence ?? '—'} à {closure.lastSequence ?? '—'} ·{' '}
+                          {closure.saleCount} vente(s), {closure.refundCount} remboursement(s),{' '}
+                          {closure.copyCount} copie(s) · clôturée le{' '}
+                          {formatDateTime(closure.createdAt)} · grand total{' '}
+                          {formatMillimes(closure.grandTotalMillimes)}
+                        </p>
+                        <BreakdownTables
+                          taxBreakdown={closure.taxBreakdown}
+                          paymentBreakdown={closure.paymentBreakdown}
+                        />
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              ))}
+              {closures.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state">Aucune clôture enregistrée.</div>
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Journal des tickets</h2>
+            <p className="muted">50 derniers tickets numérotés de l’établissement.</p>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Ticket</th>
+                <th>Opération</th>
+                <th>Date</th>
+                <th>Total TTC</th>
+                <th>TVA</th>
+                <th>Transmission</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {records.map((record) => (
+                <tr key={record.id}>
+                  <td className="mono">{record.ticketNumber}</td>
+                  <td>
+                    {OPERATION_LABELS[record.operationType] ?? record.operationType}
+                    {record.ticketType === 'copy' ? ' (copie)' : ''}
+                  </td>
+                  <td className="cell-muted">{formatDateTime(record.operationAt)}</td>
+                  <td className="price-cell">{formatMillimes(record.totalTtcMillimes)}</td>
+                  <td>{formatMillimes(record.totalTaxMillimes)}</td>
+                  <td>{TRANSMISSION_LABELS[record.transmissionStatus] ?? record.transmissionStatus}</td>
+                  <td>
+                    <Link className="text-button" to={`/tickets/${record.id}`}>
+                      Voir / imprimer
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+              {records.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state">Aucun ticket fiscal.</div>
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Intégrité et traces</h2>
+            <p className="muted">
+              Recalcule l’empreinte de chaque ticket et de chaque clôture pour détecter toute
+              altération.
+            </p>
+          </div>
+          <button type="button" className="secondary-button" onClick={verify} disabled={busy}>
+            Vérifier le journal
+          </button>
+        </div>
+        {verification && !verification.valid ? (
+          <ul className="compliance-list">
+            {verification.anomalies.map((anomaly, index) => (
+              <li key={index} className="check-ko">
+                ! {anomaly.detail}
+                {anomaly.sequence ? ` (ticket ${anomaly.sequence})` : ''}
+                {anomaly.number ? ` (clôture ${anomaly.number})` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Événement</th>
+                <th>Niveau</th>
+              </tr>
+            </thead>
+            <tbody>
+              {audit.slice(0, 30).map((event) => (
+                <tr key={event.id}>
+                  <td className="cell-muted">{formatDateTime(event.createdAt)}</td>
+                  <td>{AUDIT_LABELS[event.type] ?? event.type}</td>
+                  <td>
+                    <span className={`audit-${event.severity}`}>
+                      {event.severity === 'alarm'
+                        ? 'Alarme'
+                        : event.severity === 'warning'
+                          ? 'Avertissement'
+                          : 'Information'}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {audit.length === 0 ? (
+                <tr>
+                  <td colSpan={3}>
+                    <div className="empty-state">Aucune trace.</div>
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {company && branch ? (
+        <section className="panel">
+          <div className="panel-toolbar">
+            <div>
+              <h2>Identité fiscale et matériel</h2>
+              <p className="muted">
+                Mentions imprimées sur chaque ticket (art. 7).{' '}
+                {isOwner ? '' : 'Seul le propriétaire peut les modifier.'}
+              </p>
+            </div>
+          </div>
+          <form className="form-grid" onSubmit={saveIdentity}>
+            <fieldset disabled={!isOwner || busy} className="form-wide fiscal-fieldset">
+              <label>
+                Raison sociale
+                <input name="legalName" defaultValue={company.legalName ?? ''} maxLength={200} />
+              </label>
+              <label>
+                Nom commercial
+                <input name="tradeName" defaultValue={company.tradeName ?? ''} maxLength={160} />
+              </label>
+              <label>
+                Matricule fiscal
+                <input
+                  name="taxId"
+                  defaultValue={company.taxId ?? ''}
+                  placeholder="1234567/A/M/000"
+                />
+              </label>
+              <label>
+                Téléphone
+                <input name="phone" defaultValue={company.phone ?? ''} maxLength={40} />
+              </label>
+              <label className="form-wide">
+                Adresse du siège
+                <input name="companyAddress" defaultValue={company.address ?? ''} maxLength={300} />
+              </label>
+              <label className="form-wide">
+                Adresse de l’établissement ({branch.name})
+                <input name="branchAddress" defaultValue={branch.address ?? ''} maxLength={300} />
+              </label>
+              <label>
+                Identifiant du module fiscal (NACEF)
+                <input name="fiscalModuleId" defaultValue={branch.fiscalModuleId ?? ''} />
+              </label>
+              <label>
+                Identifiant de la caisse
+                <input name="cashRegisterId" defaultValue={branch.cashRegisterId ?? ''} />
+              </label>
+              <label className="form-wide">
+                Imprimante réseau (ESC/POS)
+                <input
+                  name="receiptPrinterHost"
+                  defaultValue={branch.receiptPrinterHost ?? ''}
+                  placeholder="192.168.1.50:9100"
+                />
+              </label>
+            </fieldset>
+            {isOwner ? (
+              <div className="modal-actions form-wide">
+                <button type="submit" className="primary-button" disabled={busy}>
+                  Enregistrer
+                </button>
+              </div>
+            ) : null}
+          </form>
+        </section>
+      ) : null}
+    </BackofficeLayout>
+  );
+}

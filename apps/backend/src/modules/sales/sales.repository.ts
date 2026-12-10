@@ -8,7 +8,16 @@ import { Prisma, StockMovementReason } from '@prisma/client';
 
 import { PaymentEvent, SaleEvent, SalePageEvent } from '@caisse/types';
 
+import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
+import { TUNISIAN_VAT_RATES } from '../fiscal/fiscal.math';
 import { PrismaService } from '../prisma/prisma.service';
+
+/** Tolérance d'horloge pour une vente datée par l'appareil. */
+const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+/** Une vente hors ligne plus ancienne doit être saisie à nouveau par un responsable. */
+const MAX_OFFLINE_AGE_MS = 30 * 24 * 3600 * 1000;
+const LATE_SALE_THRESHOLD_MS = 10 * 60 * 1000;
+const DEFAULT_TAX_RATE = 19;
 
 const saleInclude = {
   items: true,
@@ -32,6 +41,7 @@ export type CreateSaleInput = {
     quantity: number;
     expectedProductName?: string;
     expectedUnitPrice?: number;
+    expectedTaxRate?: number;
   }>;
 };
 
@@ -46,7 +56,29 @@ export type SaleQuery = {
 
 @Injectable()
 export class SalesRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fiscal: FiscalService,
+  ) {}
+
+  /** Refuse les dates d'opération incohérentes fournies par l'appareil. */
+  private resolveOperationDate(createdAt: string, now: Date): Date {
+    const operationAt = new Date(createdAt);
+    if (Number.isNaN(operationAt.getTime())) {
+      throw new BadRequestException('Date de vente invalide.');
+    }
+    if (operationAt.getTime() - now.getTime() > MAX_FUTURE_SKEW_MS) {
+      throw new BadRequestException(
+        'La date de la vente est dans le futur : vérifiez l’horloge de l’appareil.',
+      );
+    }
+    if (now.getTime() - operationAt.getTime() > MAX_OFFLINE_AGE_MS) {
+      throw new BadRequestException(
+        'Vente hors ligne trop ancienne (plus de 30 jours) : elle doit être validée par un responsable.',
+      );
+    }
+    return operationAt;
+  }
 
   async create(
     input: CreateSaleInput,
@@ -67,8 +99,11 @@ export class SalesRepository {
         ) {
           throw new ConflictException('Cet identifiant de vente est déjà utilisé.');
         }
-        return this.toEvent(existing);
+        return this.toEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
       }
+
+      const now = new Date();
+      const operationAt = this.resolveOperationDate(input.createdAt, now);
 
       const cashSession = await tx.cashRegisterSession.findFirst({
         where: {
@@ -108,7 +143,8 @@ export class SalesRepository {
         if (
           item.expectedUnitPrice !== undefined &&
           (item.expectedUnitPrice !== product.price ||
-            (item.expectedProductName !== undefined && item.expectedProductName !== product.name))
+            (item.expectedProductName !== undefined && item.expectedProductName !== product.name) ||
+            (item.expectedTaxRate !== undefined && item.expectedTaxRate !== product.taxRate))
         ) {
           return [
             {
@@ -174,9 +210,16 @@ export class SalesRepository {
               ? item.expectedUnitPrice
               : product!.price) * item.quantity,
           ),
+          taxRate:
+            priceOverrideApprovedById && item.expectedTaxRate !== undefined
+              ? item.expectedTaxRate
+              : (product?.taxRate ?? DEFAULT_TAX_RATE),
           stockTrackedAtSale: product !== undefined && product.stock !== null,
         };
       });
+      if (lines.some((line) => !(TUNISIAN_VAT_RATES as readonly number[]).includes(line.taxRate))) {
+        throw new BadRequestException('Taux de TVA invalide sur un article.');
+      }
       const subtotal = this.roundTnd(lines.reduce((sum, item) => sum + item.lineTotal, 0));
       if (input.discount > subtotal) {
         throw new BadRequestException('La remise ne peut pas dépasser le sous-total.');
@@ -227,7 +270,8 @@ export class SalesRepository {
           amountReceived,
           change,
           status: 'completed',
-          createdAt: new Date(input.createdAt),
+          createdAt: operationAt,
+          recordedAt: now,
           items: { create: lines },
         },
         include: saleInclude,
@@ -247,7 +291,31 @@ export class SalesRepository {
           },
         });
       }
-      const event = this.toEvent(created);
+      const fiscalTicket = await this.fiscal.recordSale(tx, created, actorUserId);
+      if (now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS) {
+        await this.fiscal.audit(
+          tx,
+          { companyId: input.companyId, branchId: input.branchId, userId: actorUserId },
+          'late_offline_sale',
+          'info',
+          {
+            saleId: created.id,
+            ticketNumber: fiscalTicket.ticketNumber,
+            operationAt: operationAt.toISOString(),
+            recordedAt: now.toISOString(),
+          },
+        );
+      }
+      if (priceOverrideApprovedById) {
+        await this.fiscal.audit(
+          tx,
+          { companyId: input.companyId, branchId: input.branchId, userId: priceOverrideApprovedById },
+          'offline_price_override',
+          'warning',
+          { saleId: created.id, ticketNumber: fiscalTicket.ticketNumber },
+        );
+      }
+      const event = this.toEvent(created, [fiscalTicket]);
       const payment = await tx.payment.create({
         data: {
           saleId: created.id,
@@ -324,8 +392,9 @@ export class SalesRepository {
       this.prisma.sale.count({ where: { AND: [where, { status: 'pending' }] } }),
     ]);
 
+    const tickets = await this.fiscal.ticketsForSales(rows.map((row) => row.id));
     return {
-      items: rows.map((row) => this.toEvent(row)),
+      items: rows.map((row) => this.toEvent(row, tickets.get(row.id))),
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -344,7 +413,9 @@ export class SalesRepository {
       include: saleInclude,
     });
 
-    return row ? this.toEvent(row) : null;
+    if (!row) return null;
+    const tickets = await this.fiscal.ticketsForSales([row.id]);
+    return this.toEvent(row, tickets.get(row.id));
   }
 
   async update(
@@ -364,14 +435,15 @@ export class SalesRepository {
       if (existing.status === 'cancelled') {
         throw new BadRequestException('Une vente annulée ne peut pas être réactivée.');
       }
-      if (existing.status === 'completed' && status !== 'cancelled') {
-        throw new BadRequestException('Une vente terminée ne peut être que remboursée.');
-      }
-
-      if (existing.status === 'completed' && status === 'cancelled') {
+      if (existing.status === 'completed') {
         throw new BadRequestException(
-          'Utilisez l’opération de remboursement pour annuler cette vente.',
+          'Une vente terminée est journalisée : utilisez l’opération de remboursement.',
         );
+      }
+      if (status !== 'cancelled') {
+        // Une vente ne devient « terminée » qu'à travers l'encaissement, qui
+        // enregistre paiement, stock et ticket fiscal dans la même transaction.
+        throw new BadRequestException('Une vente en attente peut seulement être annulée.');
       }
 
       const updated = await tx.sale.update({
@@ -425,7 +497,9 @@ export class SalesRepository {
           include: saleInclude,
         });
         if (!existing) throw new NotFoundException('Vente introuvable.');
-        if (existing.refund) return this.toEvent(existing);
+        if (existing.refund) {
+          return this.toEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
+        }
         if (existing.status !== 'completed') {
           throw new BadRequestException('Seule une vente terminée peut être remboursée.');
         }
@@ -459,7 +533,7 @@ export class SalesRepository {
           }
         }
 
-        await tx.refund.create({
+        const refund = await tx.refund.create({
           data: {
             saleId: existing.id,
             companyId,
@@ -481,7 +555,8 @@ export class SalesRepository {
           where: { id: existing.id },
           include: saleInclude,
         });
-        const event = this.toEvent(updated);
+        await this.fiscal.recordRefund(tx, updated, refund, actorUserId);
+        const event = this.toEvent(updated, await this.fiscalTicketsInTx(tx, updated.id));
         await tx.syncOutbox.create({
           data: {
             entityType: 'sale',
@@ -498,7 +573,10 @@ export class SalesRepository {
           where: { id, companyId, branchId, refund: { isNot: null } },
           include: saleInclude,
         });
-        if (existing) return this.toEvent(existing);
+        if (existing) {
+          const tickets = await this.fiscal.ticketsForSales([existing.id]);
+          return this.toEvent(existing, tickets.get(existing.id));
+        }
       }
       throw error;
     }
@@ -540,7 +618,18 @@ export class SalesRepository {
     return Math.round((amount + Number.EPSILON) * 1000) / 1000;
   }
 
-  private toEvent(row: SaleRecord): SaleEvent {
+  private async fiscalTicketsInTx(
+    tx: Prisma.TransactionClient,
+    saleId: string,
+  ): Promise<FiscalTicketSummary[]> {
+    const records = await tx.fiscalRecord.findMany({
+      where: { saleId, ticketType: 'normal' },
+      orderBy: { sequence: 'asc' },
+    });
+    return records.map((record) => this.fiscal.toSummary(record));
+  }
+
+  private toEvent(row: SaleRecord, fiscalTickets?: FiscalTicketSummary[]): SaleEvent {
     return {
       id: row.id,
       companyId: row.companyId,
@@ -575,7 +664,9 @@ export class SalesRepository {
         unitPrice: item.unitPrice,
         quantity: item.quantity,
         lineTotal: item.lineTotal,
+        taxRate: item.taxRate,
       })),
+      ...(fiscalTickets && fiscalTickets.length > 0 ? { fiscalTickets } : {}),
     };
   }
 }

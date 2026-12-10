@@ -2,6 +2,8 @@ import { createBrowserRouter } from 'react-router-dom';
 
 import { RequireAuth, RequireModule } from './auth/RequireAuth';
 import { DashboardPage } from './pages/DashboardPage';
+import { FiscalPage } from './pages/FiscalPage';
+import { TicketPrintPage } from './pages/TicketPrintPage';
 import { AdminPage } from './pages/AdminPage';
 import { KitchenPage } from './pages/KitchenPage';
 import { LoginPage } from './pages/LoginPage';
@@ -61,6 +63,22 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <AdminPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/fiscal',
+    element: (
+      <RequireAuth>
+        <FiscalPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/tickets/:recordId',
+    element: (
+      <RequireAuth>
+        <TicketPrintPage />
       </RequireAuth>
     ),
   },

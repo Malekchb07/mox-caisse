@@ -93,6 +93,7 @@ L’application prend en charge les reçus imprimés et les intégrations fiscal
 - **REQ-007** : Pour les profils de restauration, le système MUST persister les commandes de table et les tickets cuisine ainsi que leurs états jusqu’à leur clôture.
 - **REQ-008** : Le système MUST permettre de rapprocher les sessions de caisse et de suivre les fournisseurs, achats et réceptions de stock.
 - **REQ-009** : Le système MUST permettre l’impression réelle des reçus et les intégrations fiscales/comptables retenues après validation des exigences applicables.
+- **REQ-010** : Le système MUST respecter le décret 2019-1126 : journal inaltérable et numéroté des ventes, remboursements, copies et formations ; mentions obligatoires et QR code sur le ticket ; rapport quotidien de clôture ; traces et alarmes ; transmission au module de données fiscales homologué. Le détail est dans [fiscalite-nacef.md](./fiscalite-nacef.md).
 
 ## Entités concernées
 

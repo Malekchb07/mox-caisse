@@ -39,7 +39,36 @@ export interface SaleEvent {
   refund?: SaleRefundEvent;
   createdAt: string;
   items: SaleItemEvent[];
+  /** Tickets fiscaux originaux liés à la vente (vente puis remboursement éventuel). */
+  fiscalTickets?: FiscalTicketRef[];
 }
+
+export type FiscalOperationType = 'sale' | 'refund' | 'training';
+export type FiscalTicketType = 'normal' | 'copy' | 'proforma';
+export type FiscalTransmissionStatus = 'not_configured' | 'pending' | 'transmitted' | 'failed';
+
+export interface FiscalTicketRef {
+  recordId: string;
+  ticketNumber: string;
+  operationType: FiscalOperationType;
+  ticketType: FiscalTicketType;
+  hash: string;
+  qrPayload: string;
+  transmissionStatus: FiscalTransmissionStatus;
+  createdAt: string;
+}
+
+/** Ticket fiscal complet prêt à afficher ou imprimer. */
+export interface FiscalTicket extends FiscalTicketRef {
+  sequence: number;
+  lines: string[];
+  qrDataUrl: string;
+  payload: Record<string, unknown>;
+}
+
+/** Taux de TVA applicables en Tunisie (pourcentage). */
+export const TUNISIAN_VAT_RATES = [0, 7, 13, 19] as const;
+export type TunisianVatRate = (typeof TUNISIAN_VAT_RATES)[number];
 
 export interface SaleRefundEvent {
   id: string;
@@ -71,6 +100,7 @@ export interface SaleItemEvent {
   unitPrice: number;
   quantity: number;
   lineTotal: number;
+  taxRate?: number;
 }
 
 export type StockMovementReason = 'sale' | 'entry' | 'correction' | 'return' | 'purchase';

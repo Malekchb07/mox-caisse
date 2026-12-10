@@ -782,6 +782,16 @@ async function main() {
       });
     }
 
+    // Identité fiscale de démonstration (fictive) : renseignée seulement si absente,
+    // pour ne jamais écraser les données réelles saisies par le commerçant.
+    const demoIdentity = {
+      legalName: company.legalName ?? `${tenant.name} SARL (démo)`,
+      tradeName: company.tradeName ?? tenant.name,
+      taxId: company.taxId ?? `${String(TENANTS.indexOf(tenant) + 1).padStart(7, '0')}/A/M/000`,
+      address: company.address ?? 'Tunis, Tunisie (adresse de démonstration)',
+    };
+    company = await prisma.company.update({ where: { id: company.id }, data: demoIdentity });
+
     let branch = await prisma.branch.findFirst({
       where: { companyId: company.id, name: tenant.branchName },
     });

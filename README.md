@@ -66,6 +66,19 @@ L’écran cuisine affiche les tickets et leur ancienneté. Le statut d’un tic
 
 L’écran de réglages présente le compte, l’entreprise, l’établissement et les rôles de l’utilisateur. Il permet aussi de lancer une nouvelle tentative de synchronisation des ventes en attente et de se déconnecter.
 
+### Conformité fiscale (NACEF)
+
+La caisse prépare l’obligation tunisienne de caisse enregistreuse (décret 2019-1126). Elle fournit :
+
+- la TVA par produit (0, 7, 13 ou 19 %, prix TTC) ;
+- des tickets numérotés sans trou par établissement, avec les mentions obligatoires et un QR code ;
+- un journal fiscal inaltérable, chaîné par empreinte SHA-256 et protégé par PostgreSQL ;
+- les remboursements et réimpressions émis comme nouveaux tickets ;
+- les rapports X et Z quotidiens, la vérification d’intégrité, les traces et alarmes ;
+- l’impression ESC/POS en 80 ou 58 mm.
+
+Le back-office propose une page **Conformité fiscale**. La transmission officielle demande encore l’homologation NACEF du fournisseur. Voir [docs/fiscalite-nacef.md](docs/fiscalite-nacef.md).
+
 ## Architecture technique
 
 ```text
@@ -89,11 +102,15 @@ Les écrans et composants sont regroupés sous `apps/mobile/src/`. Les appels r�
 
 Le backend est construit avec NestJS. Les modules enregistrés dans l’application couvrent :
 
-- l’authentification ;
+- l’authentification, avec une limite des tentatives de connexion ;
 - les utilisateurs, rôles et permissions ;
-- les entreprises et établissements ;
-- les ventes et paiements ;
+- les entreprises et établissements, avec leur identité fiscale et le module de caisse ;
+- les ventes, paiements et remboursements ;
+- le journal fiscal (`fiscal`) ;
+- la salle et la cuisine, les sessions de caisse, les achats ;
 - la synchronisation.
+
+En production, `JWT_SECRET` (32 caractères minimum) est obligatoire. `CORS_ORIGINS` restreint les origines autorisées, et `FISCAL_GATEWAY_URL` branche la passerelle de transmission fiscale.
 
 La validation des entrées est configurée au niveau global. La documentation Swagger est exposée à `/api/docs` lorsque le backend est lancé.
 
@@ -108,7 +125,9 @@ Ce dépôt contient un prototype avancé sur le plan des écrans mobiles et une 
 - Les produits du catalogue sont persistés sur le backend. Les clients, ventes de démonstration et tables de l’application mobile sont encore initialisés à partir de données d’exemple et conservés dans l’état en mémoire.
 - La caisse envoie les nouvelles ventes au backend. Si cet envoi échoue, l’application conserve localement la vente pendant la session avec un indicateur de synchronisation en attente ; les données métier de démonstration ne sont cependant pas toutes chargées ou sauvegardées par l’API.
 - Une base de synchronisation et une boîte d’envoi existent côté backend, mais cela ne suffit pas à fournir un mode hors ligne durable et complet. Le fonctionnement offline-first décrit dans les documents d’architecture reste à finaliser.
-- Les options d’imprimante et de synchronisation automatique dans les réglages ne représentent pas encore une intégration complète à une imprimante Bluetooth ni une synchronisation automatique en arrière-plan.
+- L’impression fonctionne depuis le navigateur (imprimante thermique Windows) et vers une imprimante réseau ESC/POS. L’impression Bluetooth native sur mobile n’est pas encore intégrée : le reçu mobile se partage en texte.
+- La transmission à la plateforme du ministère des Finances n’est pas active : le protocole officiel NACEF n’est accessible qu’aux fournisseurs accrédités. Les tickets restent conservés et chaînés, et seront transmis dès que la passerelle sera configurée.
+- Une vente enregistrée hors ligne n’obtient son ticket fiscal numéroté qu’à la synchronisation.
 - Le back-office web fournit le tableau de bord, la gestion du catalogue et la consultation des ventes. Les achats, fournisseurs, clients et rapports approfondis ne sont pas encore des écrans web intégrés au backend.
 - Les modules de gestion du stock, des achats, des fournisseurs, des abonnements, de la fiscalité et d’autres domaines évoqués dans l’architecture sont des pistes d’évolution, et non des fonctions à présumer entièrement opérationnelles.
 

@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
-import { getSalesPage, refundSale, Sale } from '../lib/api';
+import { createFiscalCopy, getSalesPage, refundSale, Sale } from '../lib/api';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -41,6 +42,19 @@ export function SalesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refundError, setRefundError] = useState('');
+  const navigate = useNavigate();
+
+  const printCopy = async (recordId: string) => {
+    setRefundError('');
+    try {
+      const copy = await createFiscalCopy(token, recordId);
+      navigate(`/tickets/${copy.recordId}?print=1`);
+    } catch (copyError) {
+      setRefundError(
+        copyError instanceof Error ? copyError.message : 'Impossible de créer la copie du ticket.',
+      );
+    }
+  };
 
   const loadSales = useCallback(async () => {
     setLoading(true);
@@ -225,7 +239,9 @@ export function SalesPage() {
                             setExpandedSaleId((current) => (current === sale.id ? null : sale.id))
                           }
                         >
-                          #{sale.id.slice(0, 8).toUpperCase()}
+                          {sale.fiscalTickets?.[0]
+                            ? `N° ${sale.fiscalTickets[0].ticketNumber}`
+                            : `#${sale.id.slice(0, 8).toUpperCase()}`}
                         </button>
                       </td>
                       <td className="cell-muted">{formatDate(sale.createdAt)}</td>
@@ -271,6 +287,32 @@ export function SalesPage() {
                           {sale.refund ? (
                             <p>Motif du remboursement : {sale.refund.reason}</p>
                           ) : null}
+                          {sale.fiscalTickets?.length ? (
+                            <div className="fiscal-ticket-links">
+                              {sale.fiscalTickets.map((ticket) => (
+                                <span key={ticket.recordId}>
+                                  Ticket {ticket.operationType === 'refund' ? 'de remboursement' : 'de vente'}{' '}
+                                  n° {ticket.ticketNumber} ·{' '}
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={() => navigate(`/tickets/${ticket.recordId}`)}
+                                  >
+                                    Voir
+                                  </button>{' '}
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    onClick={() => void printCopy(ticket.recordId)}
+                                  >
+                                    Imprimer une copie
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="muted">Aucun ticket fiscal (vente antérieure au journal).</p>
+                          )}
                         </td>
                       </tr>
                     ) : null}

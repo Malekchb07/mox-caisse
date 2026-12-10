@@ -134,6 +134,14 @@ model Company {
   code           String?               @unique
   name           String
   businessType   BusinessType          @default(retail)
+  /// Raison sociale (art. 7 du décret 2019-1126).
+  legalName      String?
+  /// Nom commercial imprimé sur le ticket.
+  tradeName      String?
+  /// Matricule fiscal (identifiant unique fiscal tunisien).
+  taxId          String?
+  address        String?
+  phone          String?
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
   branches       Branch[]
@@ -160,6 +168,8 @@ model Product {
   category              String?
   stock                 Int?
   lowStockThreshold     Int                    @default(5)
+  /// Taux de TVA en pourcentage ; le prix de vente est toutes taxes comprises.
+  taxRate               Float                  @default(19)
   imageUrl              String?
   saleItems             SaleItem[]
   stockMovements        StockMovement[]
@@ -188,22 +198,29 @@ model Client {
 }
 
 model Branch {
-  id                String                @id @default(uuid())
-  companyId         String
-  company           Company               @relation(fields: [companyId], references: [id])
-  name              String
-  businessType      BusinessType?
-  createdAt         DateTime              @default(now())
-  updatedAt         DateTime              @updatedAt
-  sales             Sale[]
-  payments          Payment[]
-  refunds           Refund[]
-  defaultUsers      User[]                @relation("UserDefaultBranch")
-  diningTables      DiningTable[]
-  hospitalityOrders HospitalityOrder[]
-  kitchenTickets    KitchenTicket[]
-  cashSessions      CashRegisterSession[]
-  purchases         Purchase[]
+  id                 String                @id @default(uuid())
+  companyId          String
+  company            Company               @relation(fields: [companyId], references: [id])
+  name               String
+  businessType       BusinessType?
+  address            String?
+  /// Identifiant du module de données fiscales attribué lors de l'homologation.
+  fiscalModuleId     String?
+  /// Identifiant (numéro de série) de la caisse enregistreuse.
+  cashRegisterId     String?
+  /// Imprimante réseau ESC/POS (ex. 192.168.1.50:9100).
+  receiptPrinterHost String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  sales              Sale[]
+  payments           Payment[]
+  refunds            Refund[]
+  defaultUsers       User[]                @relation("UserDefaultBranch")
+  diningTables       DiningTable[]
+  hospitalityOrders  HospitalityOrder[]
+  kitchenTickets     KitchenTicket[]
+  cashSessions       CashRegisterSession[]
+  purchases          Purchase[]
 }
 
 model Role {
@@ -312,6 +329,8 @@ model Sale {
   amountReceived            Float?
   change                    Float?
   status                    SaleStatus        @default(pending)
+  /// Date de réception par le serveur ; createdAt reste la date de l'opération en caisse.
+  recordedAt                DateTime          @default(now())
   items                     SaleItem[]
   payments                  Payment[]
   refund                    Refund?
@@ -334,6 +353,8 @@ model SaleItem {
   unitPrice          Float
   quantity           Int
   lineTotal          Float
+  /// Taux de TVA appliqué au moment de la vente (instantané).
+  taxRate            Float    @default(19)
   stockTrackedAtSale Boolean  @default(true)
 
   @@index([saleId])
@@ -530,4 +551,140 @@ model SyncOutbox {
   attempts   Int              @default(0)
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Journal fiscal (décret gouvernemental n° 2019-1126, système NACEF)
+// Les enregistrements sont en ajout seul : un déclencheur PostgreSQL interdit
+// leur modification (hors état de transmission) et leur suppression, et chaque
+// enregistrement est chaîné au précédent par une empreinte SHA-256.
+// Les montants sont stockés en millimes (entiers) pour éviter les arrondis.
+// ---------------------------------------------------------------------------
+
+enum FiscalOperationType {
+  sale
+  refund
+  training
+}
+
+enum FiscalTicketType {
+  normal
+  copy
+  proforma
+}
+
+enum FiscalTransmissionStatus {
+  not_configured
+  pending
+  transmitted
+  failed
+}
+
+model FiscalSequence {
+  branchId           String   @id
+  companyId          String
+  lastSequence       Int      @default(0)
+  lastHash           String   @default("0000000000000000000000000000000000000000000000000000000000000000")
+  lastClosureNumber  Int      @default(0)
+  lastClosureHash    String   @default("0000000000000000000000000000000000000000000000000000000000000000")
+  /// Grand total perpétuel des ventes (millimes), jamais remis à zéro.
+  grandTotalMillimes BigInt   @default(0)
+  updatedAt          DateTime @updatedAt
+}
+
+model FiscalRecord {
+  id                   String                   @id @default(uuid())
+  companyId            String
+  branchId             String
+  sequence             Int
+  ticketNumber         String
+  operationType        FiscalOperationType
+  ticketType           FiscalTicketType         @default(normal)
+  saleId               String?
+  refundId             String?
+  originalRecordId     String?
+  userId               String?
+  operationAt          DateTime
+  totalTtcMillimes     Int
+  totalHtMillimes      Int
+  totalTaxMillimes     Int
+  taxBreakdown         Json
+  paymentMethod        String?
+  amountPaidMillimes   Int?
+  changeMillimes       Int?
+  fiscalModuleId       String?
+  cashRegisterId       String?
+  payload              Json
+  previousHash         String
+  hash                 String                   @unique
+  qrPayload            String
+  closureId            String?
+  transmissionStatus   FiscalTransmissionStatus @default(not_configured)
+  transmissionAttempts Int                      @default(0)
+  transmittedAt        DateTime?
+  transmissionRef      String?
+  transmissionError    String?
+  createdAt            DateTime                 @default(now())
+
+  @@unique([branchId, sequence])
+  @@index([companyId, branchId, createdAt])
+  @@index([saleId])
+  @@index([closureId])
+  @@index([transmissionStatus])
+}
+
+model FiscalClosure {
+  id                   String                   @id @default(uuid())
+  companyId            String
+  branchId             String
+  number               Int
+  businessDate         String
+  firstSequence        Int?
+  lastSequence         Int?
+  recordCount          Int
+  saleCount            Int
+  refundCount          Int
+  copyCount            Int
+  salesTtcMillimes     Int
+  refundsTtcMillimes   Int
+  netTtcMillimes       Int
+  netHtMillimes        Int
+  netTaxMillimes       Int
+  taxBreakdown         Json
+  paymentBreakdown     Json
+  grandTotalMillimes   BigInt
+  closedById           String
+  previousHash         String
+  hash                 String                   @unique
+  transmissionStatus   FiscalTransmissionStatus @default(not_configured)
+  transmissionAttempts Int                      @default(0)
+  transmittedAt        DateTime?
+  transmissionRef      String?
+  transmissionError    String?
+  createdAt            DateTime                 @default(now())
+
+  @@unique([branchId, number])
+  @@index([companyId, branchId, createdAt])
+}
+
+enum FiscalAuditSeverity {
+  info
+  warning
+  alarm
+}
+
+/// Traces et alarmes (art. 4 : collecte des traces et alarmes en cas de
+/// mauvaise manipulation ou d'intervention frauduleuse).
+model FiscalAuditEvent {
+  id        String              @id @default(uuid())
+  companyId String
+  branchId  String?
+  userId    String?
+  type      String
+  severity  FiscalAuditSeverity @default(info)
+  details   Json
+  createdAt DateTime            @default(now())
+
+  @@index([companyId, branchId, createdAt])
+  @@index([severity, createdAt])
 }

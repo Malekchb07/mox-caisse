@@ -9,6 +9,7 @@ const { ValidationPipe } = require('@nestjs/common');
 const jwt = require('jsonwebtoken');
 const { PrismaClient } = require('@prisma/client');
 const { AppModule } = require('../dist/apps/backend/src/app.module');
+const { purgeFiscal } = require('./fiscal-test-utils');
 
 const prisma = new PrismaClient();
 const jwtSecret = process.env.JWT_SECRET ?? 'dev-signing-secret';
@@ -240,6 +241,7 @@ test(
       assert.ok(cancelledPage.items[0].refund);
     } finally {
       if (serverStarted) await app.close();
+      await purgeFiscal(prisma, [companyId]);
       await prisma.syncOutbox.deleteMany({ where: { entityId: { in: [saleId, secondSaleId] } } });
       await prisma.stockMovement.deleteMany({ where: { saleId: { in: [saleId, secondSaleId] } } });
       await prisma.refund.deleteMany({ where: { saleId } });

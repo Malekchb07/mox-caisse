@@ -1,4 +1,4 @@
-import type { DiningTableEvent, KitchenTicketEvent } from '@caisse/types';
+import type { DiningTableEvent, FiscalTicketRef, KitchenTicketEvent } from '@caisse/types';
 
 export type Product = {
   id: number;
@@ -8,6 +8,8 @@ export type Product = {
   category?: string | null;
   stock?: number | null;
   lowStockThreshold?: number;
+  /** Taux de TVA (%) ; le prix est TTC. */
+  taxRate?: number;
   imageUrl?: string | null;
 };
 
@@ -20,6 +22,8 @@ export type SaleItem = {
   name: string;
   price: number;
   qty: number;
+  /** Taux de TVA au moment de la vente (instantané). */
+  taxRate?: number;
 };
 
 export type SaleRecord = {
@@ -46,6 +50,8 @@ export type SaleRecord = {
   syncState?: 'pending' | 'synced' | 'conflict';
   syncError?: string;
   priceConflict?: boolean;
+  /** Tickets fiscaux numérotés émis par le serveur (vente puis remboursement). */
+  fiscalTickets?: FiscalTicketRef[];
 };
 
 export type Client = {

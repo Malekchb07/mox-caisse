@@ -4,6 +4,9 @@ import { resolveSessionWorkspace, type ClientChannel, type SessionWorkspace } fr
 import * as bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 
+import { getJwtSecret } from './jwt-secret';
+import { LoginThrottle } from './login-throttle';
+
 import { PrismaService } from '../prisma/prisma.service';
 
 const userWorkspaceInclude = {
@@ -32,6 +35,8 @@ type UserWithWorkspace = Prisma.UserGetPayload<{ include: typeof userWorkspaceIn
 
 @Injectable()
 export class AuthService {
+  private readonly loginThrottle = new LoginThrottle();
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getBranding(companyCode: string): Promise<{ name: string }> {
@@ -59,6 +64,8 @@ export class AuthService {
     if (!payload.email || !payload.password) {
       throw new UnauthorizedException('Invalid credentials');
     }
+    const throttleKey = payload.email.trim().toLowerCase();
+    this.loginThrottle.assertAllowed(throttleKey);
 
     const user = await this.prisma.user.findUnique({
       where: { email: payload.email },
@@ -68,13 +75,16 @@ export class AuthService {
       !user ||
       (payload.companyCode && user.company.code !== payload.companyCode.trim().toLowerCase())
     ) {
+      this.loginThrottle.recordFailure(throttleKey);
       throw new UnauthorizedException('Invalid credentials');
     }
 
     const isPasswordValid = await bcrypt.compare(payload.password, user.password);
     if (!isPasswordValid) {
+      this.loginThrottle.recordFailure(throttleKey);
       throw new UnauthorizedException('Invalid credentials');
     }
+    this.loginThrottle.reset(throttleKey);
 
     const workspace = this.toWorkspace(user, payload.channel ?? 'mobile');
     return this.issueTokens(user, workspace);
@@ -84,11 +94,13 @@ export class AuthService {
     refreshToken: string,
     channel: ClientChannel = 'mobile',
   ): Promise<{ accessToken: string; workspace: SessionWorkspace }> {
-    const payload = jwt.verify(refreshToken, this.getJwtSecret()) as {
-      sub: string;
-      email: string;
-      type?: string;
-    };
+    let payload: { sub: string; email: string; type?: string };
+    try {
+      if (typeof refreshToken !== 'string' || !refreshToken) throw new Error('missing');
+      payload = jwt.verify(refreshToken, this.getJwtSecret()) as typeof payload;
+    } catch {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
 
     if (payload.type !== 'refresh') {
       throw new UnauthorizedException('Invalid refresh token');
@@ -189,6 +201,6 @@ export class AuthService {
   }
 
   private getJwtSecret(): string {
-    return process.env.JWT_SECRET ?? 'dev-signing-secret';
+    return getJwtSecret();
   }
 }
