@@ -918,6 +918,7 @@ export class FiscalService implements OnModuleInit {
         }),
       ]);
 
+    const transmission = await this.transmission.overview(scope.companyId, scope.branchId);
     const checks = [
       {
         code: 'company_legal_name',
@@ -939,6 +940,11 @@ export class FiscalService implements OnModuleInit {
         label: 'Transmission à la plateforme du ministère des Finances',
       },
       {
+        code: 'transmission_outages',
+        ok: transmission.outageDaysThisYear <= transmission.maxOutageDaysPerYear && transmission.rejected.length === 0,
+        label: `Liaison avec la plateforme : ${transmission.outageDaysThisYear} jour(s) de panne cette année (max ${transmission.maxOutageDaysPerYear}), aucun document refusé`,
+      },
+      {
         code: 'daily_closure',
         ok: !oldestUnclosed || Date.now() - oldestUnclosed.createdAt.getTime() < 36 * 3600 * 1000,
         label: 'Clôture quotidienne (rapport Z) à jour',
@@ -957,13 +963,24 @@ export class FiscalService implements OnModuleInit {
       oldestUnclosedAt: oldestUnclosed?.createdAt.toISOString() ?? null,
       pendingTransmissions,
       transmissionGateway: this.transmission.isConfigured() ? this.transmission.gatewayName : null,
+      transmissionOutageDaysThisYear: transmission.outageDaysThisYear,
+      transmissionLastSuccessAt: transmission.lastSuccessAt,
     };
   }
 
-  async processTransmissions() {
+  async processTransmissions(scope: FiscalScope) {
     if (!this.transmission.isConfigured()) {
       throw new BadRequestException('Aucune passerelle de transmission fiscale n’est configurée.');
     }
-    return this.transmission.processPending();
+    // Limité à l'établissement de l'utilisateur : un client ne déclenche pas l'envoi des autres.
+    return this.transmission.processPending({ branchIds: [scope.branchId] });
+  }
+
+  transmissionOverview(scope: FiscalScope) {
+    return this.transmission.overview(scope.companyId, scope.branchId);
+  }
+
+  requeueTransmissions(scope: FiscalScope) {
+    return this.transmission.requeue(scope.companyId, scope.branchId, scope.userId);
   }
 }

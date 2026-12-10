@@ -25,7 +25,7 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 | 6 | Rapport quotidien de clôture et rapport financier des recettes | Rapport Z (`POST /fiscal/closures`), une fois par jour, chaîné et non modifiable ; rapport X de consultation (`GET /fiscal/reports/x`). Ventilation par taux de TVA et par moyen de paiement, et grand total perpétuel. |
 | 7 | Mentions du ticket | Numéro de ticket, identifiant du module fiscal, date, raison sociale, nom commercial, matricule fiscal, type d’opération, type de ticket (original, copie avec un nouveau numéro, pro-forma), lignes avec quantité et prix HT, total, montant et taux de TVA, mode de paiement, montant payé et rendu, QR code. |
 | 12 | Identifiant par agent | Chaque opération porte l’utilisateur authentifié (`userId`, imprimé comme « Agent »). |
-| 13 | Communication permanente ; pannes signalées ; réparation sous 3 jours | La file de transmission reprend automatiquement après une coupure. Une alarme est créée après 5 échecs. Le tableau de conformité signale l’absence de clôture depuis plus de 36 heures. |
+| 13 | Communication permanente ; pannes signalées ; réparation sous 3 jours | File de transmission par établissement, dans l’ordre strict de la chaîne ; reprise automatique avec attente croissante (30 s à 1 h). Chaque panne est enregistrée (`FiscalTransmissionOutage`) : trace au début, alerte à 24 h, alarme à 72 h (délai de réparation), alarme au-delà de 10 jours de panne dans l’année. Le back-office (Conformité fiscale) affiche l’état de la liaison, les jours de panne et les refus. |
 | 15 | Interdiction de falsifier | Vérification d’intégrité (`POST /fiscal/verify`) : recalcul des empreintes, contrôle des trous de numérotation, des liens de chaîne et du compteur. Toute anomalie déclenche une alarme. |
 
 ## Fonctionnement
@@ -49,6 +49,20 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 | `FISCAL_GATEWAY_TOKEN` | Jeton porteur transmis à la passerelle (facultatif). |
 | `FISCAL_TRANSMISSION_INTERVAL_MS` | Intervalle entre deux tentatives de transmission (30 000 ms par défaut, 0 pour désactiver). |
 
+## Transmission : fonctionnement
+
+Le protocole officiel n’est pas public (cahier des charges réservé aux fournisseurs accrédités). Tout ce qui ne dépend pas du protocole est en place dans `fiscal-transmission.service.ts` :
+
+- **Ordre** : par établissement, tickets dans l’ordre de numérotation, puis clôtures Z, une clôture ne partant qu’après tous ses tickets. Au premier échec, l’établissement s’arrête pour ne jamais créer de trou côté plateforme.
+- **Panne ou refus** : une erreur réseau ou 5xx est une panne (nouvel essai automatique). Une réponse 400, 401, 403, 404, 413 ou 422 est un refus : le document passe en `rejected`, une alarme est créée et la file de l’établissement est bloquée. Après correction, le propriétaire la remet en file (`POST /fiscal/transmissions/requeue`) ; les données fiscales ne sont jamais modifiées.
+- **Doublons** : chaque envoi porte l’en-tête `Idempotency-Key` (empreinte du document). Si la réponse se perd, le renvoi n’est pas compté deux fois.
+- **Plusieurs serveurs** : un bail par établissement (`FiscalTransmissionState`) garantit qu’une seule instance transmet à la fois.
+- **Contenu** : chaque ticket part avec son `payload` signé, `previousHash` et `hash`, de sorte que la plateforme peut recalculer l’empreinte et vérifier la chaîne.
+
+Routes : `GET /fiscal/transmissions` (état), `POST /fiscal/transmissions/process` (gérant, son établissement seulement), `POST /fiscal/transmissions/requeue` (propriétaire).
+
+**Simulateur de développement** : `node apps/backend/scripts/fiscal-platform-simulator.js 4010`, puis `FISCAL_GATEWAY_URL=http://localhost:4010`. Il vérifie empreintes, continuité et doublons, et simule une panne ou un refus (`POST /_control {"mode":"down"|"reject"|"up"}`). Ce n’est pas le protocole NACEF. Test de bout en bout : `apps/backend/test/fiscal-transmission.test.js`.
+
 En exploitation, le compte PostgreSQL de l’application ne doit pas avoir le droit de supprimer ou de remplacer les déclencheurs. Seule une base de test peut utiliser `SET LOCAL caisse.fiscal_purge = 'on'`.
 
 ## Reste à faire pour l’homologation
@@ -57,5 +71,5 @@ En exploitation, le compte PostgreSQL de l’application ne doit pas avoir le dr
 2. Implémenter le protocole officiel dans un adaptateur `FiscalGateway` : format des messages, signature et chiffrement par certificat électronique (décret 2008-2639), et format officiel du QR code. Le QR actuel (`CAISSE-TN|v1|…`) est provisoire.
 3. Passer les tests d’intégration avec la plateforme centrale, puis faire enregistrer chaque caisse (article 12 : activité, adresse, bureau de contrôle, taux de TVA, estimations mensuelles).
 4. Faire valider par un expert-comptable les taux de TVA par activité. Par défaut, un produit est à 19 % ; le taux se règle dans la fiche produit.
-5. Déclarer les pannes au ministère (procédure à définir avec le cahier des charges) et respecter les délais : réparation sous 3 jours, 10 jours de panne au maximum par an.
+5. Déclarer les pannes au ministère selon la procédure du cahier des charges. Les pannes sont déjà détectées, datées et alertées (24 h, 72 h, 10 jours par an) ; il reste à brancher la déclaration officielle.
 6. Hors du périmètre de la caisse : facturation électronique TEIF (TTN/El Fatoora), imposée par l’article 53 de la loi de finances 2026 pour certaines prestations de services. C’est un régime distinct.

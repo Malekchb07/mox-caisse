@@ -1,24 +1,93 @@
+import { randomUUID } from 'node:crypto';
+
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { FiscalClosure, FiscalRecord, FiscalTransmissionState, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { tunisBusinessDate } from './fiscal.math';
 
 /**
  * Transmission des données fiscales vers la plateforme de gestion du ministère
  * des Finances (art. 2 et 13 du décret 2019-1126).
  *
- * Le protocole officiel NACEF (format, authentification par certificat
- * électronique, module de données fiscales homologué) est défini par le cahier
- * des charges disponible aux fournisseurs accrédités sur homologation.nacef.tn.
- * Tant que ce protocole n'est pas implémenté et homologué, la transmission est
- * « non configurée » : les enregistrements restent conservés, chaînés et prêts
- * à être transmis. Une passerelle HTTP peut être branchée via
- * FISCAL_GATEWAY_URL (par exemple le module de données fiscales homologué
- * exposé localement) ; elle reçoit chaque enregistrement et chaque clôture.
+ * Le protocole officiel NACEF (format, authentification, module de données
+ * fiscales homologué) est défini par le cahier des charges réservé aux
+ * fournisseurs accrédités sur homologation.nacef.tn. Toute la logique de
+ * fiabilité est ici, indépendante du protocole : ordre strict par
+ * établissement, reprise avec attente croissante, idempotence, clôtures après
+ * leurs tickets, bail d'exclusivité entre instances, distinction panne / refus,
+ * suivi des pannes (art. 13). Le protocole lui-même se branche derrière
+ * l'interface `FiscalGateway` (aujourd'hui : passerelle HTTP générique).
  */
+
+/** Document envoyé pour chaque ticket : tout ce qu'il faut pour vérifier l'empreinte. */
+export type FiscalRecordEnvelope = {
+  schema: 'caisse-tn/fiscal-record/1';
+  idempotencyKey: string;
+  issuer: {
+    companyId: string;
+    taxId: string | null;
+    branchId: string;
+    fiscalModuleId: string | null;
+    cashRegisterId: string | null;
+  };
+  sequence: number;
+  ticketNumber: string;
+  operationType: string;
+  ticketType: string;
+  operationAt: string;
+  recordedAt: string;
+  totals: { ttcMillimes: number; htMillimes: number; taxMillimes: number };
+  taxBreakdown: unknown;
+  payment: { method: string | null; paidMillimes: number | null; changeMillimes: number | null };
+  hashAlgorithm: 'sha256(previousHash + "\\n" + canonicalJson(payload))';
+  payload: unknown;
+  previousHash: string;
+  hash: string;
+  qrPayload: string;
+};
+
+export type FiscalClosureEnvelope = {
+  schema: 'caisse-tn/fiscal-closure/1';
+  idempotencyKey: string;
+  issuer: FiscalRecordEnvelope['issuer'];
+  number: number;
+  businessDate: string;
+  firstSequence: number | null;
+  lastSequence: number | null;
+  recordCount: number;
+  counts: { sales: number; refunds: number; copies: number; training: number };
+  totals: {
+    salesTtcMillimes: number;
+    refundsTtcMillimes: number;
+    netTtcMillimes: number;
+    netHtMillimes: number;
+    netTaxMillimes: number;
+    grandTotalMillimes: string;
+  };
+  taxBreakdown: unknown;
+  paymentBreakdown: unknown;
+  closedAt: string;
+  previousHash: string;
+  hash: string;
+};
+
+export type FiscalEnvelope = FiscalRecordEnvelope | FiscalClosureEnvelope;
+
+/** Erreur de passerelle : `permanent` = refus des données (inutile de réessayer). */
+export class FiscalGatewayError extends Error {
+  constructor(
+    message: string,
+    readonly permanent: boolean,
+  ) {
+    super(message);
+  }
+}
+
 export interface FiscalGateway {
   readonly name: string;
   isConfigured(): boolean;
-  send(kind: 'record' | 'closure', document: unknown): Promise<{ reference: string }>;
+  send(kind: 'record' | 'closure', envelope: FiscalEnvelope): Promise<{ reference: string }>;
 }
 
 class HttpFiscalGateway implements FiscalGateway {
@@ -33,38 +102,85 @@ class HttpFiscalGateway implements FiscalGateway {
     return Boolean(this.url);
   }
 
-  async send(kind: 'record' | 'closure', document: unknown): Promise<{ reference: string }> {
-    if (!this.url) throw new Error('Passerelle fiscale non configurée.');
+  async send(kind: 'record' | 'closure', envelope: FiscalEnvelope): Promise<{ reference: string }> {
+    if (!this.url) throw new FiscalGatewayError('Passerelle fiscale non configurée.', false);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
+    let response: Response;
     try {
-      const response = await fetch(`${this.url.replace(/\/$/, '')}/${kind}s`, {
+      response = await fetch(`${this.url.replace(/\/$/, '')}/${kind}s`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          // Un même document renvoyé (réponse perdue) ne doit pas être compté deux fois.
+          'Idempotency-Key': envelope.idempotencyKey,
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         },
-        body: JSON.stringify(document, (_key, value) =>
-          typeof value === 'bigint' ? value.toString() : value,
-        ),
+        body: JSON.stringify(envelope),
         signal: controller.signal,
       });
-      if (!response.ok) {
-        throw new Error(`Réponse ${response.status} de la passerelle fiscale.`);
-      }
-      const body = (await response.json().catch(() => ({}))) as { reference?: unknown };
-      return { reference: typeof body.reference === 'string' ? body.reference : 'accepted' };
+    } catch (error) {
+      throw new FiscalGatewayError(
+        `Plateforme injoignable : ${error instanceof Error ? error.message : String(error)}`,
+        false,
+      );
     } finally {
       clearTimeout(timeout);
     }
+    const body = (await response.json().catch(() => ({}))) as { reference?: unknown; message?: unknown };
+    if (!response.ok) {
+      const detail = typeof body.message === 'string' ? ` : ${body.message}` : '';
+      // 400/422 : données refusées. 401/403 : accréditation ou certificat à corriger.
+      const permanent = [400, 401, 403, 404, 413, 422].includes(response.status);
+      throw new FiscalGatewayError(`Réponse ${response.status} de la plateforme${detail}`, permanent);
+    }
+    return { reference: typeof body.reference === 'string' ? body.reference : 'accepted' };
   }
 }
 
-const MAX_ATTEMPTS_BEFORE_ALARM = 5;
+const RETRY_BASE_MS = 30_000;
+const RETRY_MAX_MS = 60 * 60_000;
+const LEASE_MS = 2 * 60_000;
+const OUTAGE_WARNING_MS = 24 * 60 * 60_000;
+/** Art. 13 : la réparation doit intervenir dans les 3 jours. */
+const OUTAGE_ALARM_MS = 72 * 60 * 60_000;
+/** Art. 13 : au plus 10 jours de panne par an. */
+export const MAX_OUTAGE_DAYS_PER_YEAR = 10;
+
+const RETRYABLE: Array<'pending' | 'failed' | 'not_configured'> = ['pending', 'failed', 'not_configured'];
+
+export function retryDelayMs(attempts: number): number {
+  return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1));
+}
+
+/** Jours calendaires (heure de Tunis) touchés par une panne pendant l'année donnée. */
+export function outageDaysInYear(
+  outages: Array<{ startedAt: Date; endedAt: Date | null }>,
+  year: number,
+  now: Date,
+): number {
+  const days = new Set<string>();
+  for (const outage of outages) {
+    const end = outage.endedAt ?? now;
+    for (let cursor = outage.startedAt.getTime(); cursor <= end.getTime(); cursor += 6 * 60 * 60_000) {
+      const day = tunisBusinessDate(new Date(cursor));
+      if (day.startsWith(`${year}-`)) days.add(day);
+    }
+    const lastDay = tunisBusinessDate(end);
+    if (lastDay.startsWith(`${year}-`)) days.add(lastDay);
+  }
+  return days.size;
+}
+
+type BranchIssuer = FiscalRecordEnvelope['issuer'];
+
+export type ProcessOptions = { now?: Date; branchIds?: string[]; limitPerBranch?: number };
+export type ProcessResult = { transmitted: number; failed: number; rejected: number; skippedBranches: number };
 
 @Injectable()
 export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(FiscalTransmissionService.name);
+  private readonly instanceId = randomUUID();
   private readonly gateway: FiscalGateway = new HttpFiscalGateway(
     process.env.FISCAL_GATEWAY_URL,
     process.env.FISCAL_GATEWAY_TOKEN,
@@ -101,89 +217,496 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Transmet les enregistrements et clôtures en attente ou en échec, dans l'ordre. */
-  async processPending(limit = 100): Promise<{ transmitted: number; failed: number }> {
-    if (!this.isConfigured() || this.running) return { transmitted: 0, failed: 0 };
+  /**
+   * Transmet, établissement par établissement et dans l'ordre strict de la
+   * chaîne, les tickets puis les clôtures en attente. S'arrête au premier échec
+   * d'un établissement pour ne jamais créer de trou côté plateforme.
+   */
+  async processPending(options: ProcessOptions = {}): Promise<ProcessResult> {
+    const result: ProcessResult = { transmitted: 0, failed: 0, rejected: 0, skippedBranches: 0 };
+    if (!this.isConfigured() || this.running) return result;
     this.running = true;
-    let transmitted = 0;
-    let failed = 0;
+    const now = options.now ?? new Date();
     try {
-      const records = await this.prisma.fiscalRecord.findMany({
-        where: { transmissionStatus: { in: ['pending', 'failed', 'not_configured'] } },
-        orderBy: [{ branchId: 'asc' }, { sequence: 'asc' }],
-        take: limit,
-      });
-      for (const record of records) {
-        const ok = await this.attempt('record', record, (data) =>
-          this.prisma.fiscalRecord.update({ where: { id: record.id }, data }),
-        );
-        if (ok) transmitted += 1;
-        else failed += 1;
+      for (const branchId of await this.branchesToProcess(options.branchIds)) {
+        if (!(await this.claimLease(branchId, now))) {
+          result.skippedBranches += 1;
+          continue;
+        }
+        try {
+          await this.processBranch(branchId, now, options.limitPerBranch ?? 200, result);
+        } finally {
+          await this.releaseLease(branchId);
+        }
       }
-      const closures = await this.prisma.fiscalClosure.findMany({
-        where: { transmissionStatus: { in: ['pending', 'failed', 'not_configured'] } },
-        orderBy: [{ branchId: 'asc' }, { number: 'asc' }],
-        take: limit,
-      });
-      for (const closure of closures) {
-        const ok = await this.attempt('closure', closure, (data) =>
-          this.prisma.fiscalClosure.update({ where: { id: closure.id }, data }),
-        );
-        if (ok) transmitted += 1;
-        else failed += 1;
-      }
+      await this.checkOutageAlerts(now, options.branchIds);
     } finally {
       this.running = false;
     }
-    return { transmitted, failed };
+    return result;
+  }
+
+  private async branchesToProcess(only?: string[]): Promise<string[]> {
+    const filter = only ? { branchId: { in: only } } : {};
+    const [records, closures] = await Promise.all([
+      this.prisma.fiscalRecord.groupBy({
+        by: ['branchId'],
+        where: { ...filter, transmissionStatus: { in: RETRYABLE } },
+      }),
+      this.prisma.fiscalClosure.groupBy({
+        by: ['branchId'],
+        where: { ...filter, transmissionStatus: { in: RETRYABLE } },
+      }),
+    ]);
+    return [...new Set([...records, ...closures].map((row) => row.branchId))].sort();
+  }
+
+  private async claimLease(branchId: string, now: Date): Promise<boolean> {
+    const sample =
+      (await this.prisma.fiscalRecord.findFirst({ where: { branchId }, select: { companyId: true } })) ??
+      (await this.prisma.fiscalClosure.findFirst({ where: { branchId }, select: { companyId: true } }));
+    if (!sample) return false;
+    const until = new Date(now.getTime() + LEASE_MS);
+    const rows = await this.prisma.$queryRaw<Array<{ branchId: string }>>`
+      INSERT INTO "FiscalTransmissionState" ("branchId", "companyId", "leaseOwner", "leaseUntil", "updatedAt")
+      VALUES (${branchId}, ${sample.companyId}, ${this.instanceId}, ${until}, NOW())
+      ON CONFLICT ("branchId") DO UPDATE
+        SET "leaseOwner" = EXCLUDED."leaseOwner", "leaseUntil" = EXCLUDED."leaseUntil", "updatedAt" = NOW()
+        WHERE "FiscalTransmissionState"."leaseUntil" IS NULL
+           OR "FiscalTransmissionState"."leaseUntil" < ${now}
+           OR "FiscalTransmissionState"."leaseOwner" = EXCLUDED."leaseOwner"
+      RETURNING "branchId"`;
+    return rows.length > 0;
+  }
+
+  private async releaseLease(branchId: string): Promise<void> {
+    await this.prisma.fiscalTransmissionState.updateMany({
+      where: { branchId, leaseOwner: this.instanceId },
+      data: { leaseOwner: null, leaseUntil: null },
+    });
+  }
+
+  private async issuerFor(record: { companyId: string; branchId: string }): Promise<BranchIssuer> {
+    const [company, branch] = await Promise.all([
+      this.prisma.company.findUnique({ where: { id: record.companyId }, select: { taxId: true } }),
+      this.prisma.branch.findUnique({
+        where: { id: record.branchId },
+        select: { fiscalModuleId: true, cashRegisterId: true },
+      }),
+    ]);
+    return {
+      companyId: record.companyId,
+      taxId: company?.taxId ?? null,
+      branchId: record.branchId,
+      fiscalModuleId: branch?.fiscalModuleId ?? null,
+      cashRegisterId: branch?.cashRegisterId ?? null,
+    };
+  }
+
+  private async processBranch(branchId: string, now: Date, limit: number, result: ProcessResult) {
+    // Un refus définitif bloque la suite : envoyer après un trou casserait la chaîne.
+    const blocked = await this.prisma.fiscalRecord.findFirst({
+      where: { branchId, transmissionStatus: 'rejected' },
+      select: { id: true },
+    });
+    if (blocked) {
+      result.skippedBranches += 1;
+      return;
+    }
+
+    const records = await this.prisma.fiscalRecord.findMany({
+      where: { branchId, transmissionStatus: { in: RETRYABLE } },
+      orderBy: { sequence: 'asc' },
+      take: limit,
+    });
+    let issuer: BranchIssuer | null = null;
+    for (const record of records) {
+      if (record.nextTransmissionAt && record.nextTransmissionAt > now) return; // attente en cours
+      issuer ??= await this.issuerFor(record);
+      const outcome = await this.attempt(
+        'record',
+        record,
+        this.recordEnvelope(record, issuer),
+        now,
+        (data) => this.prisma.fiscalRecord.update({ where: { id: record.id }, data }),
+      );
+      if (outcome !== 'transmitted') {
+        result[outcome] += 1;
+        return;
+      }
+      result.transmitted += 1;
+    }
+    if (records.length === limit) return; // reste du lot au prochain passage
+
+    const closures = await this.prisma.fiscalClosure.findMany({
+      where: { branchId, transmissionStatus: { notIn: ['transmitted'] } },
+      orderBy: { number: 'asc' },
+    });
+    for (const closure of closures) {
+      if (closure.transmissionStatus === 'rejected') return;
+      if (closure.nextTransmissionAt && closure.nextTransmissionAt > now) return;
+      // La clôture part seulement quand tous ses tickets sont arrivés.
+      const untransmitted = await this.prisma.fiscalRecord.count({
+        where: { closureId: closure.id, transmissionStatus: { not: 'transmitted' } },
+      });
+      if (untransmitted > 0) return;
+      issuer ??= await this.issuerFor(closure);
+      const outcome = await this.attempt(
+        'closure',
+        closure,
+        this.closureEnvelope(closure, issuer),
+        now,
+        (data) => this.prisma.fiscalClosure.update({ where: { id: closure.id }, data }),
+      );
+      if (outcome !== 'transmitted') {
+        result[outcome] += 1;
+        return;
+      }
+      result.transmitted += 1;
+    }
+  }
+
+  recordEnvelope(record: FiscalRecord, issuer: BranchIssuer): FiscalRecordEnvelope {
+    return {
+      schema: 'caisse-tn/fiscal-record/1',
+      idempotencyKey: record.hash,
+      issuer,
+      sequence: record.sequence,
+      ticketNumber: record.ticketNumber,
+      operationType: record.operationType,
+      ticketType: record.ticketType,
+      operationAt: record.operationAt.toISOString(),
+      recordedAt: record.createdAt.toISOString(),
+      totals: {
+        ttcMillimes: record.totalTtcMillimes,
+        htMillimes: record.totalHtMillimes,
+        taxMillimes: record.totalTaxMillimes,
+      },
+      taxBreakdown: record.taxBreakdown,
+      payment: {
+        method: record.paymentMethod,
+        paidMillimes: record.amountPaidMillimes,
+        changeMillimes: record.changeMillimes,
+      },
+      hashAlgorithm: 'sha256(previousHash + "\\n" + canonicalJson(payload))',
+      payload: record.payload,
+      previousHash: record.previousHash,
+      hash: record.hash,
+      qrPayload: record.qrPayload,
+    };
+  }
+
+  closureEnvelope(closure: FiscalClosure, issuer: BranchIssuer): FiscalClosureEnvelope {
+    return {
+      schema: 'caisse-tn/fiscal-closure/1',
+      idempotencyKey: closure.hash,
+      issuer,
+      number: closure.number,
+      businessDate: closure.businessDate,
+      firstSequence: closure.firstSequence,
+      lastSequence: closure.lastSequence,
+      recordCount: closure.recordCount,
+      counts: {
+        sales: closure.saleCount,
+        refunds: closure.refundCount,
+        copies: closure.copyCount,
+        training: closure.trainingCount,
+      },
+      totals: {
+        salesTtcMillimes: closure.salesTtcMillimes,
+        refundsTtcMillimes: closure.refundsTtcMillimes,
+        netTtcMillimes: closure.netTtcMillimes,
+        netHtMillimes: closure.netHtMillimes,
+        netTaxMillimes: closure.netTaxMillimes,
+        grandTotalMillimes: closure.grandTotalMillimes.toString(),
+      },
+      taxBreakdown: closure.taxBreakdown,
+      paymentBreakdown: closure.paymentBreakdown,
+      closedAt: closure.createdAt.toISOString(),
+      previousHash: closure.previousHash,
+      hash: closure.hash,
+    };
   }
 
   private async attempt(
     kind: 'record' | 'closure',
-    document: {
-      id: string;
-      companyId: string;
-      branchId: string;
-      transmissionAttempts: number;
-    },
-    save: (data: {
-      transmissionStatus: 'transmitted' | 'failed';
-      transmissionAttempts: number;
-      transmittedAt?: Date;
-      transmissionRef?: string;
-      transmissionError?: string | null;
-    }) => Promise<unknown>,
-  ): Promise<boolean> {
+    document: { id: string; companyId: string; branchId: string; transmissionAttempts: number },
+    envelope: FiscalEnvelope,
+    now: Date,
+    save: (data: Prisma.FiscalRecordUpdateInput & Prisma.FiscalClosureUpdateInput) => Promise<unknown>,
+  ): Promise<'transmitted' | 'failed' | 'rejected'> {
     const attempts = document.transmissionAttempts + 1;
     try {
-      const { reference } = await this.gateway.send(kind, document);
+      const { reference } = await this.gateway.send(kind, envelope);
       await save({
         transmissionStatus: 'transmitted',
         transmissionAttempts: attempts,
-        transmittedAt: new Date(),
-        transmissionRef: reference,
+        transmittedAt: now,
+        transmissionRef: reference.slice(0, 200),
         transmissionError: null,
+        nextTransmissionAt: null,
       });
-      return true;
+      await this.markSuccess(document, now);
+      return 'transmitted';
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
+      const permanent = error instanceof FiscalGatewayError && error.permanent;
       await save({
-        transmissionStatus: 'failed',
+        transmissionStatus: permanent ? 'rejected' : 'failed',
         transmissionAttempts: attempts,
-        transmissionError: message.slice(0, 500),
+        transmissionError: message,
+        nextTransmissionAt: permanent ? null : new Date(now.getTime() + retryDelayMs(attempts)),
       });
-      if (attempts === MAX_ATTEMPTS_BEFORE_ALARM) {
+      if (permanent) {
         await this.prisma.fiscalAuditEvent.create({
           data: {
             companyId: document.companyId,
             branchId: document.branchId,
-            type: 'transmission_failure',
+            type: 'transmission_rejected',
             severity: 'alarm',
-            details: { kind, documentId: document.id, attempts, error: message.slice(0, 500) },
+            details: { kind, documentId: document.id, error: message },
+          },
+        });
+      } else {
+        await this.markFailure(document, now, message);
+      }
+      return permanent ? 'rejected' : 'failed';
+    }
+  }
+
+  private async markSuccess(document: { companyId: string; branchId: string }, now: Date) {
+    const state = await this.prisma.fiscalTransmissionState.findUnique({
+      where: { branchId: document.branchId },
+    });
+    if (state?.outageStartedAt) {
+      await this.prisma.fiscalTransmissionOutage.updateMany({
+        where: { branchId: document.branchId, endedAt: null },
+        data: { endedAt: now },
+      });
+      await this.prisma.fiscalAuditEvent.create({
+        data: {
+          companyId: document.companyId,
+          branchId: document.branchId,
+          type: 'transmission_restored',
+          severity: 'info',
+          details: {
+            outageStartedAt: state.outageStartedAt.toISOString(),
+            durationMinutes: Math.round((now.getTime() - state.outageStartedAt.getTime()) / 60_000),
+          },
+        },
+      });
+    }
+    await this.prisma.fiscalTransmissionState.update({
+      where: { branchId: document.branchId },
+      data: {
+        lastAttemptAt: now,
+        lastSuccessAt: now,
+        lastError: null,
+        consecutiveFailures: 0,
+        outageStartedAt: null,
+        outageAlertLevel: 0,
+      },
+    });
+  }
+
+  private async markFailure(document: { companyId: string; branchId: string }, now: Date, message: string) {
+    const state = await this.prisma.fiscalTransmissionState.findUnique({
+      where: { branchId: document.branchId },
+    });
+    const startingOutage = !state?.outageStartedAt;
+    await this.prisma.fiscalTransmissionState.update({
+      where: { branchId: document.branchId },
+      data: {
+        lastAttemptAt: now,
+        lastError: message,
+        consecutiveFailures: { increment: 1 },
+        ...(startingOutage ? { outageStartedAt: now, outageAlertLevel: 0 } : {}),
+      },
+    });
+    if (startingOutage) {
+      await this.prisma.fiscalTransmissionOutage.create({
+        data: {
+          companyId: document.companyId,
+          branchId: document.branchId,
+          startedAt: now,
+          lastError: message,
+        },
+      });
+      await this.prisma.fiscalAuditEvent.create({
+        data: {
+          companyId: document.companyId,
+          branchId: document.branchId,
+          type: 'transmission_outage_started',
+          severity: 'warning',
+          details: { error: message },
+        },
+      });
+    } else {
+      await this.prisma.fiscalTransmissionOutage.updateMany({
+        where: { branchId: document.branchId, endedAt: null },
+        data: { lastError: message },
+      });
+    }
+  }
+
+  /** Alertes de durée de panne (24 h, 72 h) et du plafond annuel de l'art. 13. */
+  private async checkOutageAlerts(now: Date, only?: string[]) {
+    const states = await this.prisma.fiscalTransmissionState.findMany({
+      where: { outageStartedAt: { not: null }, ...(only ? { branchId: { in: only } } : {}) },
+    });
+    for (const state of states) {
+      await this.alertForState(state, now);
+    }
+  }
+
+  private async alertForState(state: FiscalTransmissionState, now: Date) {
+    if (!state.outageStartedAt) return;
+    const duration = now.getTime() - state.outageStartedAt.getTime();
+    const level = duration >= OUTAGE_ALARM_MS ? 2 : duration >= OUTAGE_WARNING_MS ? 1 : 0;
+    if (level > state.outageAlertLevel) {
+      await this.prisma.fiscalAuditEvent.create({
+        data: {
+          companyId: state.companyId,
+          branchId: state.branchId,
+          type: level === 2 ? 'transmission_outage_72h' : 'transmission_outage_24h',
+          severity: level === 2 ? 'alarm' : 'warning',
+          details: {
+            outageStartedAt: state.outageStartedAt.toISOString(),
+            hours: Math.floor(duration / 3_600_000),
+            rule:
+              level === 2
+                ? 'Art. 13 : la liaison doit être réparée dans les 3 jours.'
+                : 'Liaison avec la plateforme interrompue depuis plus de 24 heures.',
+          },
+        },
+      });
+      await this.prisma.fiscalTransmissionState.update({
+        where: { branchId: state.branchId },
+        data: { outageAlertLevel: level },
+      });
+    }
+
+    const year = Number(tunisBusinessDate(now).slice(0, 4));
+    const days = outageDaysInYear(await this.outagesForYear(state.branchId, year), year, now);
+    if (days > MAX_OUTAGE_DAYS_PER_YEAR) {
+      const already = await this.prisma.fiscalAuditEvent.findFirst({
+        where: {
+          branchId: state.branchId,
+          type: 'transmission_outage_annual_limit',
+          details: { path: ['year'], equals: year },
+        },
+        select: { id: true },
+      });
+      if (!already) {
+        await this.prisma.fiscalAuditEvent.create({
+          data: {
+            companyId: state.companyId,
+            branchId: state.branchId,
+            type: 'transmission_outage_annual_limit',
+            severity: 'alarm',
+            details: { year, days, limit: MAX_OUTAGE_DAYS_PER_YEAR },
           },
         });
       }
-      return false;
     }
+  }
+
+  private outagesForYear(branchId: string, year: number) {
+    // Marge d'un jour pour couvrir le décalage UTC / heure de Tunis.
+    const from = new Date(Date.UTC(year, 0, 1) - 24 * 3_600_000);
+    const to = new Date(Date.UTC(year + 1, 0, 1) + 24 * 3_600_000);
+    return this.prisma.fiscalTransmissionOutage.findMany({
+      where: { branchId, startedAt: { lt: to }, OR: [{ endedAt: null }, { endedAt: { gt: from } }] },
+      orderBy: { startedAt: 'asc' },
+    });
+  }
+
+  /** Vue d'ensemble de la liaison pour un établissement (tableau de bord). */
+  async overview(companyId: string, branchId: string, now = new Date()) {
+    const year = Number(tunisBusinessDate(now).slice(0, 4));
+    const [state, counts, closureCounts, oldestPending, outages, rejected] = await Promise.all([
+      this.prisma.fiscalTransmissionState.findUnique({ where: { branchId } }),
+      this.prisma.fiscalRecord.groupBy({
+        by: ['transmissionStatus'],
+        where: { companyId, branchId },
+        _count: { _all: true },
+      }),
+      this.prisma.fiscalClosure.groupBy({
+        by: ['transmissionStatus'],
+        where: { companyId, branchId },
+        _count: { _all: true },
+      }),
+      this.prisma.fiscalRecord.findFirst({
+        where: { companyId, branchId, transmissionStatus: { not: 'transmitted' } },
+        orderBy: { sequence: 'asc' },
+        select: { sequence: true, createdAt: true, transmissionError: true, nextTransmissionAt: true },
+      }),
+      this.outagesForYear(branchId, year),
+      this.prisma.fiscalRecord.findMany({
+        where: { companyId, branchId, transmissionStatus: 'rejected' },
+        orderBy: { sequence: 'asc' },
+        take: 20,
+        select: { id: true, sequence: true, ticketNumber: true, transmissionError: true },
+      }),
+    ]);
+    const byStatus = (rows: Array<{ transmissionStatus: string; _count: { _all: number } }>) =>
+      Object.fromEntries(rows.map((row) => [row.transmissionStatus, row._count._all])) as Record<string, number>;
+    return {
+      configured: this.isConfigured(),
+      gateway: this.isConfigured() ? this.gateway.name : null,
+      records: byStatus(counts),
+      closures: byStatus(closureCounts),
+      oldestPending: oldestPending
+        ? {
+            sequence: oldestPending.sequence,
+            createdAt: oldestPending.createdAt.toISOString(),
+            error: oldestPending.transmissionError,
+            nextAttemptAt: oldestPending.nextTransmissionAt?.toISOString() ?? null,
+          }
+        : null,
+      lastSuccessAt: state?.lastSuccessAt?.toISOString() ?? null,
+      lastAttemptAt: state?.lastAttemptAt?.toISOString() ?? null,
+      lastError: state?.lastError ?? null,
+      outageStartedAt: state?.outageStartedAt?.toISOString() ?? null,
+      outageDaysThisYear: outageDaysInYear(outages, year, now),
+      maxOutageDaysPerYear: MAX_OUTAGE_DAYS_PER_YEAR,
+      recentOutages: outages
+        .slice(-10)
+        .reverse()
+        .map((outage) => ({
+          startedAt: outage.startedAt.toISOString(),
+          endedAt: outage.endedAt?.toISOString() ?? null,
+          lastError: outage.lastError,
+        })),
+      rejected,
+    };
+  }
+
+  /**
+   * Remet en file un ticket ou une clôture refusé, après correction du logiciel
+   * ou de l'accréditation. Les données fiscales elles-mêmes restent inchangées.
+   */
+  async requeue(companyId: string, branchId: string, userId: string) {
+    const [records, closures] = await this.prisma.$transaction([
+      this.prisma.fiscalRecord.updateMany({
+        where: { companyId, branchId, transmissionStatus: 'rejected' },
+        data: { transmissionStatus: 'pending', nextTransmissionAt: null, transmissionError: null },
+      }),
+      this.prisma.fiscalClosure.updateMany({
+        where: { companyId, branchId, transmissionStatus: 'rejected' },
+        data: { transmissionStatus: 'pending', nextTransmissionAt: null, transmissionError: null },
+      }),
+    ]);
+    await this.prisma.fiscalAuditEvent.create({
+      data: {
+        companyId,
+        branchId,
+        userId,
+        type: 'transmission_requeued',
+        severity: 'warning',
+        details: { records: records.count, closures: closures.count },
+      },
+    });
+    return { records: records.count, closures: closures.count };
   }
 }

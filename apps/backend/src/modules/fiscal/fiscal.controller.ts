@@ -211,9 +211,23 @@ export class FiscalController {
     return this.fiscalService.listAudit(this.scope(request));
   }
 
-  @Roles('owner')
+  @Roles(...SUPERVISORS)
+  @Get('transmissions')
+  transmissions(@Req() request: AuthenticatedRequest) {
+    return this.fiscalService.transmissionOverview(this.scope(request));
+  }
+
+  /** Transmet tout de suite la file de l'établissement (sans attendre le cycle automatique). */
+  @Roles('manager', 'owner')
   @Post('transmissions/process')
-  transmit() {
-    return this.fiscalService.processTransmissions();
+  transmit(@Req() request: AuthenticatedRequest) {
+    return this.fiscalService.processTransmissions(this.scope(request));
+  }
+
+  /** Remet en file les documents refusés par la plateforme, après correction. */
+  @Roles('owner')
+  @Post('transmissions/requeue')
+  requeue(@Req() request: AuthenticatedRequest) {
+    return this.fiscalService.requeueTransmissions(this.scope(request));
   }
 }

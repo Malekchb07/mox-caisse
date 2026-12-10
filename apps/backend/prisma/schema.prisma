@@ -578,6 +578,8 @@ enum FiscalTransmissionStatus {
   pending
   transmitted
   failed
+  /// Refus définitif de la plateforme (données invalides) : action humaine requise.
+  rejected
 }
 
 model FiscalSequence {
@@ -624,6 +626,8 @@ model FiscalRecord {
   transmittedAt        DateTime?
   transmissionRef      String?
   transmissionError    String?
+  /// Prochaine tentative autorisée (attente croissante après un échec).
+  nextTransmissionAt   DateTime?
   createdAt            DateTime                 @default(now())
 
   @@unique([branchId, sequence])
@@ -664,10 +668,44 @@ model FiscalClosure {
   transmittedAt        DateTime?
   transmissionRef      String?
   transmissionError    String?
+  /// Prochaine tentative autorisée (attente croissante après un échec).
+  nextTransmissionAt   DateTime?
   createdAt            DateTime                 @default(now())
 
   @@unique([branchId, number])
   @@index([companyId, branchId, createdAt])
+}
+
+/// État de la liaison avec la plateforme fiscale, par établissement.
+model FiscalTransmissionState {
+  branchId            String    @id
+  companyId           String
+  /// Bail d'exclusivité : une seule instance du serveur transmet pour l'établissement.
+  leaseOwner          String?
+  leaseUntil          DateTime?
+  lastAttemptAt       DateTime?
+  lastSuccessAt       DateTime?
+  lastError           String?
+  consecutiveFailures Int       @default(0)
+  /// Début de la panne en cours (null si la liaison fonctionne).
+  outageStartedAt     DateTime?
+  /// Niveau d'alerte déjà émis pour la panne en cours (0 aucun, 1 > 24 h, 2 > 72 h).
+  outageAlertLevel    Int       @default(0)
+  updatedAt           DateTime  @updatedAt
+
+  @@index([companyId])
+}
+
+/// Historique des pannes de transmission (art. 13 : 10 jours de panne par an au plus).
+model FiscalTransmissionOutage {
+  id        String    @id @default(uuid())
+  companyId String
+  branchId  String
+  startedAt DateTime
+  endedAt   DateTime?
+  lastError String?
+
+  @@index([branchId, startedAt])
 }
 
 enum FiscalAuditSeverity {

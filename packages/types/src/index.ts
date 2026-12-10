@@ -45,7 +45,7 @@ export interface SaleEvent {
 
 export type FiscalOperationType = 'sale' | 'refund' | 'training';
 export type FiscalTicketType = 'normal' | 'copy' | 'proforma';
-export type FiscalTransmissionStatus = 'not_configured' | 'pending' | 'transmitted' | 'failed';
+export type FiscalTransmissionStatus = 'not_configured' | 'pending' | 'transmitted' | 'failed' | 'rejected';
 
 export interface FiscalTicketRef {
   recordId: string;

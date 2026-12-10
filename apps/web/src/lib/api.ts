@@ -558,6 +558,29 @@ export const closeFiscalDay = (token: string) =>
   apiRequest<FiscalClosure>('/fiscal/closures', token, { method: 'POST' });
 export const verifyFiscalChain = (token: string) =>
   apiRequest<FiscalVerification>('/fiscal/verify', token, { method: 'POST' });
+export type FiscalTransmissionOverview = {
+  configured: boolean;
+  gateway: string | null;
+  records: Record<string, number>;
+  closures: Record<string, number>;
+  oldestPending: { sequence: number; createdAt: string; error: string | null; nextAttemptAt: string | null } | null;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  outageStartedAt: string | null;
+  outageDaysThisYear: number;
+  maxOutageDaysPerYear: number;
+  recentOutages: Array<{ startedAt: string; endedAt: string | null; lastError: string | null }>;
+  rejected: Array<{ id: string; sequence: number; ticketNumber: string; transmissionError: string | null }>;
+};
+export const getFiscalTransmissions = (token: string) =>
+  apiRequest<FiscalTransmissionOverview>('/fiscal/transmissions', token);
+export const processFiscalTransmissions = (token: string) =>
+  apiRequest<{ transmitted: number; failed: number; rejected: number }>('/fiscal/transmissions/process', token, {
+    method: 'POST',
+  });
+export const requeueFiscalTransmissions = (token: string) =>
+  apiRequest<{ records: number; closures: number }>('/fiscal/transmissions/requeue', token, { method: 'POST' });
 export const getFiscalAudit = (token: string) =>
   apiRequest<FiscalAuditEvent[]>('/fiscal/audit', token);
 export const getFiscalRecords = (token: string, page = 1) =>

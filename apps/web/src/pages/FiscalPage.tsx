@@ -21,6 +21,10 @@ import {
   getFiscalRecords,
   getFiscalStatus,
   getFiscalXReport,
+  getFiscalTransmissions,
+  processFiscalTransmissions,
+  requeueFiscalTransmissions,
+  type FiscalTransmissionOverview,
   TaxBreakdownEntry,
   PaymentBreakdownEntry,
   updateBranchFiscalDevice,
@@ -44,7 +48,8 @@ const TRANSMISSION_LABELS: Record<string, string> = {
   not_configured: 'Non configurée',
   pending: 'En attente',
   transmitted: 'Transmise',
-  failed: 'Échec',
+  failed: 'Échec (nouvel essai prévu)',
+  rejected: 'Refusée par la plateforme',
 };
 
 const AUDIT_LABELS: Record<string, string> = {
@@ -56,6 +61,13 @@ const AUDIT_LABELS: Record<string, string> = {
   late_offline_sale: 'Vente hors ligne synchronisée en retard',
   offline_price_override: 'Prix hors ligne validé par un responsable',
   transmission_failure: 'Échec de transmission',
+  transmission_outage_started: 'Liaison avec la plateforme interrompue',
+  transmission_outage_24h: 'Liaison interrompue depuis plus de 24 h',
+  transmission_outage_72h: 'Liaison interrompue depuis plus de 72 h (art. 13)',
+  transmission_outage_annual_limit: 'Plus de 10 jours de panne dans l’année (art. 13)',
+  transmission_restored: 'Liaison rétablie',
+  transmission_rejected: 'Document refusé par la plateforme',
+  transmission_requeued: 'Documents refusés remis en file',
 };
 
 function formatDateTime(value: string): string {
@@ -143,6 +155,7 @@ export function FiscalPage() {
   const [closures, setClosures] = useState<FiscalClosure[]>([]);
   const [records, setRecords] = useState<FiscalRecordRow[]>([]);
   const [audit, setAudit] = useState<FiscalAuditEvent[]>([]);
+  const [transmissions, setTransmissions] = useState<FiscalTransmissionOverview | null>(null);
   const [verification, setVerification] = useState<FiscalVerification | null>(null);
   const [company, setCompany] = useState<AdminCompany | null>(null);
   const [branch, setBranch] = useState<AdminBranch | null>(null);
@@ -156,13 +169,15 @@ export function FiscalPage() {
     setLoading(true);
     setError('');
     try {
-      const [nextStatus, nextX, nextClosures, nextRecords, nextAudit] = await Promise.all([
+      const [nextStatus, nextX, nextClosures, nextRecords, nextAudit, nextTransmissions] = await Promise.all([
         getFiscalStatus(token),
         getFiscalXReport(token),
         getFiscalClosures(token),
         getFiscalRecords(token),
         getFiscalAudit(token),
+        getFiscalTransmissions(token),
       ]);
+      setTransmissions(nextTransmissions);
       setStatus(nextStatus);
       setXReport(nextX);
       setClosures(nextClosures);
@@ -294,7 +309,13 @@ export function FiscalPage() {
           </article>
           <article className="metric-card">
             <span>Transmission</span>
-            <strong>{status.transmissionGateway ? 'Active' : 'Non configurée'}</strong>
+            <strong>
+              {!status.transmissionGateway
+                ? 'Non configurée'
+                : transmissions?.outageStartedAt
+                  ? 'Interrompue'
+                  : 'Active'}
+            </strong>
             <small>{status.pendingTransmissions} élément(s) non transmis</small>
           </article>
         </section>
@@ -318,6 +339,110 @@ export function FiscalPage() {
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {transmissions ? (
+        <section className="panel">
+          <div className="panel-toolbar">
+            <div>
+              <h2>Liaison avec la plateforme du ministère</h2>
+              <p className="muted">
+                {transmissions.configured
+                  ? `Passerelle : ${transmissions.gateway}. Les tickets partent dans l’ordre ; en cas de panne, ils sont conservés et renvoyés automatiquement.`
+                  : 'Aucune passerelle configurée : les tickets restent conservés, chaînés et prêts à partir dès le raccordement (homologation NACEF requise).'}
+              </p>
+            </div>
+            {transmissions.configured && canClose ? (
+              <div className="header-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      const result = await processFiscalTransmissions(token);
+                      return `${result.transmitted} transmis, ${result.failed} en échec, ${result.rejected} refusé(s).`;
+                    })
+                  }
+                >
+                  Transmettre maintenant
+                </button>
+                {isOwner && transmissions.rejected.length > 0 ? (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        const result = await requeueFiscalTransmissions(token);
+                        return `${result.records} ticket(s) et ${result.closures} clôture(s) remis en file.`;
+                      })
+                    }
+                  >
+                    Remettre en file les refus
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="metric-row">
+            <article className="metric-card">
+              <span>Tickets transmis</span>
+              <strong>{transmissions.records.transmitted ?? 0}</strong>
+              <small>
+                {(transmissions.records.pending ?? 0) +
+                  (transmissions.records.failed ?? 0) +
+                  (transmissions.records.not_configured ?? 0)}{' '}
+                en attente
+              </small>
+            </article>
+            <article className="metric-card">
+              <span>Dernier envoi réussi</span>
+              <strong>{transmissions.lastSuccessAt ? formatDateTime(transmissions.lastSuccessAt) : '—'}</strong>
+              <small>{transmissions.lastError ?? 'Aucune erreur'}</small>
+            </article>
+            <article className="metric-card">
+              <span>Jours de panne cette année</span>
+              <strong>
+                {transmissions.outageDaysThisYear} / {transmissions.maxOutageDaysPerYear}
+              </strong>
+              <small>
+                {transmissions.outageStartedAt
+                  ? `Panne en cours depuis le ${formatDateTime(transmissions.outageStartedAt)}`
+                  : 'Art. 13 : réparation sous 3 jours'}
+              </small>
+            </article>
+          </div>
+          {transmissions.rejected.length > 0 ? (
+            <div className="notice error-notice">
+              {transmissions.rejected.length} ticket(s) refusé(s) par la plateforme — la file est
+              bloquée pour garder l’ordre. Premier refus : n° {transmissions.rejected[0].ticketNumber} (
+              {transmissions.rejected[0].transmissionError ?? 'sans détail'}).
+            </div>
+          ) : null}
+          {transmissions.recentOutages.length > 0 ? (
+            <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Début de panne</th>
+                  <th>Fin</th>
+                  <th>Dernière erreur</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transmissions.recentOutages.map((outage) => (
+                  <tr key={outage.startedAt}>
+                    <td>{formatDateTime(outage.startedAt)}</td>
+                    <td>{outage.endedAt ? formatDateTime(outage.endedAt) : 'En cours'}</td>
+                    <td>{outage.lastError ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          ) : null}
         </section>
       ) : null}
 

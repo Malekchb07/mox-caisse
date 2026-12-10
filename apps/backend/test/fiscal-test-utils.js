@@ -11,6 +11,8 @@ async function purgeFiscal(prisma, companyIds) {
     await tx.fiscalClosure.deleteMany({ where: { companyId: { in: ids } } });
     await tx.fiscalAuditEvent.deleteMany({ where: { companyId: { in: ids } } });
     await tx.fiscalSequence.deleteMany({ where: { companyId: { in: ids } } });
+    await tx.fiscalTransmissionState.deleteMany({ where: { companyId: { in: ids } } });
+    await tx.fiscalTransmissionOutage.deleteMany({ where: { companyId: { in: ids } } });
   });
 }
 

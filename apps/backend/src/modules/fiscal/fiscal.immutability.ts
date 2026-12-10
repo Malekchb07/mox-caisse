@@ -15,7 +15,7 @@ export const FISCAL_IMMUTABILITY_SQL: string[] = [
 
   `CREATE OR REPLACE FUNCTION caisse_fiscal_record_guard() RETURNS trigger AS $$
    DECLARE
-     mutable_columns text[] := ARRAY['transmissionStatus','transmissionAttempts','transmittedAt','transmissionRef','transmissionError','closureId'];
+     mutable_columns text[] := ARRAY['transmissionStatus','transmissionAttempts','transmittedAt','transmissionRef','transmissionError','nextTransmissionAt','closureId'];
    BEGIN
      IF TG_OP = 'DELETE' THEN
        IF caisse_fiscal_purge_allowed() THEN RETURN OLD; END IF;
@@ -34,7 +34,7 @@ export const FISCAL_IMMUTABILITY_SQL: string[] = [
 
   `CREATE OR REPLACE FUNCTION caisse_fiscal_closure_guard() RETURNS trigger AS $$
    DECLARE
-     mutable_columns text[] := ARRAY['transmissionStatus','transmissionAttempts','transmittedAt','transmissionRef','transmissionError'];
+     mutable_columns text[] := ARRAY['transmissionStatus','transmissionAttempts','transmittedAt','transmissionRef','transmissionError','nextTransmissionAt'];
    BEGIN
      IF TG_OP = 'DELETE' THEN
        IF caisse_fiscal_purge_allowed() THEN RETURN OLD; END IF;
