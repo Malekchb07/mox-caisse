@@ -74,6 +74,15 @@ export class CreateSaleDto {
   @IsIn(['cash', 'card', 'mobile'])
   paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
 
+  /**
+   * Caisse qui a encaissé (prioritaire sur l'en-tête du poste) : une vente hors
+   * ligne garde ainsi la caisse du moment de la vente, même synchronisée plus tard.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  registerId?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 3 })

@@ -1,3 +1,4 @@
+import { useRegisters } from '../auth/RegisterContext';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
@@ -56,6 +57,10 @@ export function OperationsPage() {
   const [purchaseLines, setPurchaseLines] = useState<PurchaseLineDraft[]>([emptyPurchaseLine()]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const { current: register, activeRegisters } = useRegisters();
+  // Avec plusieurs caisses, le tiroir affiché est celui de la caisse de ce poste.
+  const registerMissing = activeRegisters.length > 1 && !register;
+  const registerId = register?.id ?? null;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -64,7 +69,7 @@ export function OperationsPage() {
     setError('');
     try {
       const [current, sessions, supplierRows, purchaseRows, productRows] = await Promise.all([
-        getCurrentCashSession(token),
+        registerMissing ? Promise.resolve(null) : getCurrentCashSession(token),
         getCashSessions(token),
         getSuppliers(token),
         getPurchases(token),
@@ -89,7 +94,9 @@ export function OperationsPage() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+    // registerId : recharger quand le poste change de caisse.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, registerMissing, registerId]);
 
   useEffect(() => {
     void loadData();
@@ -226,11 +233,13 @@ export function OperationsPage() {
       <section className="panel">
         <div className="panel-heading">
           <div>
-            <h2>Session de caisse</h2>
+            <h2>Session de caisse{register && activeRegisters.length > 1 ? ` · ${register.name}` : ''}</h2>
             <p className="muted">
-              {session
-                ? `Ouverte le ${dateTime.format(new Date(session.openedAt))}`
-                : 'Aucune session ouverte pour cet établissement.'}
+              {registerMissing
+                ? 'Plusieurs caisses dans cet établissement : choisissez la caisse de ce poste dans le menu de gauche.'
+                : session
+                  ? `Ouverte le ${dateTime.format(new Date(session.openedAt))}`
+                  : 'Aucune session ouverte pour cette caisse.'}
             </p>
           </div>
           {session ? (
@@ -238,7 +247,7 @@ export function OperationsPage() {
           ) : null}
         </div>
 
-        {!session ? (
+        {registerMissing ? null : !session ? (
           <form className="product-form" onSubmit={handleOpenSession}>
             <div className="form-grid">
               <label>
@@ -616,6 +625,7 @@ export function OperationsPage() {
           <table>
             <thead>
               <tr>
+                {activeRegisters.length > 1 ? <th>Caisse</th> : null}
                 <th>Ouverture</th>
                 <th>Clôture</th>
                 <th>Fond initial</th>
@@ -629,6 +639,7 @@ export function OperationsPage() {
                 .filter((item) => item.status === 'closed')
                 .map((item) => (
                   <tr key={item.id}>
+                    {activeRegisters.length > 1 ? <td>{item.register?.name ?? '—'}</td> : null}
                     <td>{dateTime.format(new Date(item.openedAt))}</td>
                     <td>{item.closedAt ? dateTime.format(new Date(item.closedAt)) : '—'}</td>
                     <td>{money.format(item.openingFloat)}</td>

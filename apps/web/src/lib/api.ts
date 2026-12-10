@@ -43,6 +43,7 @@ export type Sale = SaleEvent;
 export type KitchenTicket = KitchenTicketEvent;
 export type CashSession = {
   id: string;
+  register: { id: string; code: string; name: string };
   status: 'open' | 'closed';
   openingFloat: number;
   closingCash: number | null;
@@ -211,14 +212,30 @@ export type UserBreakdownEntry = {
   payments: Record<string, number>;
 };
 
-export type FiscalXReport = FiscalReportSummary & {
+export type FiscalXReport = Omit<FiscalReportSummary, 'firstSequence' | 'lastSequence'> & {
+  firstSequence: number | null;
+  lastSequence: number | null;
   generatedAt: string;
   businessDate: string;
+  registerId: string | null;
   oldestUnclosedAt: string | null;
+  registerBreakdown: Array<{
+    registerId: string;
+    code: string;
+    name: string;
+    isActive: boolean;
+    recordCount: number;
+    firstSequence: number | null;
+    lastSequence: number | null;
+    netTtcMillimes: number;
+    paymentBreakdown: PaymentBreakdownEntry[];
+    oldestUnclosedAt: string | null;
+  }>;
 };
 
 export type FiscalClosure = FiscalReportSummary & {
   id: string;
+  registerId: string;
   number: number;
   businessDate: string;
   closedById: string;
@@ -231,8 +248,19 @@ export type FiscalClosure = FiscalReportSummary & {
 export type FiscalComplianceStatus = {
   compliant: boolean;
   checks: Array<{ code: string; ok: boolean; label: string }>;
-  lastSequence: number;
+  lastSequence: number | null;
   grandTotalMillimes: string;
+  registers: Array<{
+    id: string;
+    code: string;
+    name: string;
+    fiscalModuleId: string | null;
+    lastSequence: number;
+    grandTotalMillimes: string;
+    lastClosureNumber: number | null;
+    lastClosureDate: string | null;
+    oldestUnclosedAt: string | null;
+  }>;
   lastClosure: { number: number; businessDate: string; createdAt: string } | null;
   oldestUnclosedAt: string | null;
   pendingTransmissions: number;
@@ -241,6 +269,7 @@ export type FiscalComplianceStatus = {
 
 export type FiscalRecordRow = {
   id: string;
+  registerId: string;
   ticketNumber: string;
   sequence: number;
   operationType: 'sale' | 'refund' | 'training';
@@ -276,6 +305,23 @@ export type FiscalAuditEvent = {
 
 export type AdminPermission = { id: string; code: string; description: string | null };
 
+// ---------------------------------------------------------------------------
+// Caisse de ce poste : chaque PC ou tablette est rattaché à une caisse de
+// l'établissement (journal, tiroir et clôture Z propres à la caisse).
+// ---------------------------------------------------------------------------
+
+let activeRegisterId: string | null = null;
+
+export function setActiveRegisterId(id: string | null) {
+  activeRegisterId = id;
+}
+
+export function getActiveRegisterId() {
+  return activeRegisterId;
+}
+
+export const registerStorageKey = (branchId: string) => `caisse.register.${branchId}`;
+
 async function apiRequest<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
@@ -284,6 +330,7 @@ async function apiRequest<T>(path: string, token: string, init: RequestInit = {}
       headers: {
         Authorization: `Bearer ${token}`,
         ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(activeRegisterId ? { 'X-Cash-Register-Id': activeRegisterId } : {}),
         ...init.headers,
       },
     });
@@ -304,7 +351,9 @@ async function apiRequest<T>(path: string, token: string, init: RequestInit = {}
   }
 
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  // Une réponse « null » (ex. aucun tiroir ouvert) arrive avec un corps vide.
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 export async function loginToBackend(email: string, password: string): Promise<LoginResponse> {
@@ -568,13 +617,44 @@ export const updateBranchFiscalDevice = (token: string, branchId: string, input:
 
 export const getFiscalStatus = (token: string) =>
   apiRequest<FiscalComplianceStatus>('/fiscal/status', token);
-export const getFiscalXReport = (token: string) => apiRequest<FiscalXReport>('/fiscal/reports/x', token);
+export const getFiscalXReport = (token: string, registerId?: string | null) =>
+  apiRequest<FiscalXReport>(
+    `/fiscal/reports/x${registerId ? `?registerId=${encodeURIComponent(registerId)}` : ''}`,
+    token,
+  );
 export const getFiscalClosures = (token: string) =>
   apiRequest<FiscalClosure[]>('/fiscal/closures', token);
 export const getFiscalClosure = (token: string, id: string) =>
   apiRequest<FiscalClosure>(`/fiscal/closures/${id}`, token);
-export const closeFiscalDay = (token: string) =>
-  apiRequest<FiscalClosure>('/fiscal/closures', token, { method: 'POST' });
+/** Clôture Z d'une caisse précise. */
+export const closeFiscalDay = (token: string, registerId: string) =>
+  apiRequest<FiscalClosure>(`/fiscal/closures?registerId=${encodeURIComponent(registerId)}`, token, {
+    method: 'POST',
+  });
+
+export type CashRegisterInfo = {
+  id: string;
+  branchId: string;
+  code: string;
+  name: string;
+  fiscalModuleId: string | null;
+  isActive: boolean;
+  createdAt: string;
+};
+export const getCashRegisters = (token: string) => apiRequest<CashRegisterInfo[]>('/fiscal/registers', token);
+export const createCashRegister = (
+  token: string,
+  input: { code: string; name: string; fiscalModuleId?: string | null },
+) => apiRequest<CashRegisterInfo>('/fiscal/registers', token, { method: 'POST', body: JSON.stringify(input) });
+export const updateCashRegister = (
+  token: string,
+  id: string,
+  input: { code?: string; name?: string; fiscalModuleId?: string | null; isActive?: boolean },
+) =>
+  apiRequest<CashRegisterInfo>(`/fiscal/registers/${encodeURIComponent(id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
 export const verifyFiscalChain = (token: string) =>
   apiRequest<FiscalVerification>('/fiscal/verify', token, { method: 'POST' });
 export type FiscalTransmissionOverview = {
@@ -589,8 +669,30 @@ export type FiscalTransmissionOverview = {
   outageStartedAt: string | null;
   outageDaysThisYear: number;
   maxOutageDaysPerYear: number;
-  recentOutages: Array<{ startedAt: string; endedAt: string | null; lastError: string | null }>;
-  rejected: Array<{ id: string; sequence: number; ticketNumber: string; transmissionError: string | null }>;
+  recentOutages: Array<{
+    registerName: string | null;
+    startedAt: string;
+    endedAt: string | null;
+    lastError: string | null;
+  }>;
+  rejected: Array<{
+    id: string;
+    registerId: string;
+    registerName: string | null;
+    sequence: number;
+    ticketNumber: string;
+    transmissionError: string | null;
+  }>;
+  registers: Array<{
+    registerId: string;
+    name: string;
+    code: string;
+    records: Record<string, number>;
+    lastSuccessAt: string | null;
+    lastError: string | null;
+    outageStartedAt: string | null;
+    outageDaysThisYear: number;
+  }>;
 };
 export const getFiscalTransmissions = (token: string) =>
   apiRequest<FiscalTransmissionOverview>('/fiscal/transmissions', token);

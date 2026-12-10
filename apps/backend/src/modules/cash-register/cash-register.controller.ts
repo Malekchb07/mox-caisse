@@ -9,6 +9,8 @@ import {
   OpenCashSessionDto,
 } from './cash-register.dto';
 import { CashRegisterService } from './cash-register.service';
+import { CashRegistersService } from '../fiscal/cash-registers.service';
+import { QueryRegister, RequestedRegister } from '../fiscal/register.decorator';
 
 type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: string } };
 
@@ -17,22 +19,33 @@ type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: s
 @UseGuards(RolesGuard)
 @Roles('manager', 'owner')
 export class CashRegisterController {
-  constructor(private readonly cashRegisterService: CashRegisterService) {}
+  constructor(
+    private readonly cashRegisterService: CashRegisterService,
+    private readonly registers: CashRegistersService,
+  ) {}
 
+  /** Tiroir ouvert de la caisse du poste (ou de la caisse demandée). */
   @Get('current')
-  current(@Req() request: AuthenticatedRequest) {
-    return this.cashRegisterService.current(request.user.companyId, request.user.branchId);
+  async current(@Req() request: AuthenticatedRequest, @RequestedRegister() registerId: string | null) {
+    const register = await this.registers.resolve(request.user, registerId);
+    return this.cashRegisterService.current(request.user.companyId, request.user.branchId, register.id);
   }
 
   @Get('sessions')
-  history(@Req() request: AuthenticatedRequest) {
-    return this.cashRegisterService.history(request.user.companyId, request.user.branchId);
+  async history(@Req() request: AuthenticatedRequest, @QueryRegister() registerId: string | null) {
+    const register = await this.registers.resolveOptional(request.user, registerId);
+    return this.cashRegisterService.history(request.user.companyId, request.user.branchId, register?.id ?? null);
   }
 
   @Post('sessions')
   @ApiBody({ type: OpenCashSessionDto })
-  open(@Req() request: AuthenticatedRequest, @Body() input: OpenCashSessionDto) {
-    return this.cashRegisterService.open(this.scope(request), input);
+  async open(
+    @Req() request: AuthenticatedRequest,
+    @Body() input: OpenCashSessionDto,
+    @RequestedRegister() registerId: string | null,
+  ) {
+    const register = await this.registers.resolve(request.user, registerId);
+    return this.cashRegisterService.open(this.scope(request), register.id, input);
   }
 
   @Post('sessions/:sessionId/movements')

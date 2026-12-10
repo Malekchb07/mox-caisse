@@ -308,6 +308,9 @@ test(
       await prisma.rolePermission.deleteMany({ where: { permissionId } });
       await prisma.role.deleteMany({ where: { companyId: { in: [companyId, foreignCompanyId] } } });
       await prisma.permission.deleteMany({ where: { id: permissionId } });
+      await prisma.cashRegister.deleteMany({
+        where: { companyId: { in: [companyId, foreignCompanyId] } },
+      });
       await prisma.branch.deleteMany({
         where: { id: { in: [branchId, foreignBranchId, ...createdBranchIds] } },
       });

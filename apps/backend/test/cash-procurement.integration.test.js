@@ -334,6 +334,10 @@ test(
       await prisma.userRole.deleteMany({ where: { userId: { in: [managerId, cashierId] } } });
       await prisma.user.deleteMany({ where: { id: { in: [managerId, cashierId] } } });
       await prisma.role.deleteMany({ where: { companyId: { in: [companyId, foreignCompanyId] } } });
+      await prisma.cashRegisterSession
+        .deleteMany({ where: { branchId: { in: [branchId, foreignBranchId] } } })
+        .catch(() => undefined);
+      await prisma.cashRegister.deleteMany({ where: { branchId: { in: [branchId, foreignBranchId] } } });
       await prisma.branch.deleteMany({ where: { id: { in: [branchId, foreignBranchId] } } });
       await prisma.company.deleteMany({ where: { id: { in: [companyId, foreignCompanyId] } } });
       await prisma.$disconnect();

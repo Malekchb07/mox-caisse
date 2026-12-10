@@ -24,7 +24,7 @@ import { useData } from '../context/DataContext';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
 import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
-import { createTrainingTicket, getProductImageUrl } from '../../lib/api';
+import { createTrainingTicket, deviceRegisterId, getProductImageUrl } from '../../lib/api';
 import { printSaleReceipt } from '../printing/printReceipt';
 import { useSettingsStore } from '../state/settingsStore';
 import { createSaleId } from '../utils/sales';
@@ -221,6 +221,7 @@ export default function POSScreen() {
       time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: 'completed',
       synced: false,
+      ...(deviceRegisterId() ? { registerId: deviceRegisterId() ?? undefined } : {}),
     };
 
     if (trainingMode) {

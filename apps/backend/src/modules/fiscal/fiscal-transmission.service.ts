@@ -28,6 +28,8 @@ export type FiscalRecordEnvelope = {
     companyId: string;
     taxId: string | null;
     branchId: string;
+    /** Identifiant interne de la caisse (le numéro de série est cashRegisterId). */
+    registerId: string;
     fiscalModuleId: string | null;
     cashRegisterId: string | null;
   };
@@ -228,15 +230,16 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     this.running = true;
     const now = options.now ?? new Date();
     try {
-      for (const branchId of await this.branchesToProcess(options.branchIds)) {
-        if (!(await this.claimLease(branchId, now))) {
+      // Une file par caisse : chaque caisse a sa propre numérotation et sa chaîne.
+      for (const registerId of await this.registersToProcess(options.branchIds)) {
+        if (!(await this.claimLease(registerId, now))) {
           result.skippedBranches += 1;
           continue;
         }
         try {
-          await this.processBranch(branchId, now, options.limitPerBranch ?? 200, result);
+          await this.processRegister(registerId, now, options.limitPerBranch ?? 200, result);
         } finally {
-          await this.releaseLease(branchId);
+          await this.releaseLease(registerId);
         }
       }
       await this.checkOutageAlerts(now, options.branchIds);
@@ -246,67 +249,79 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     return result;
   }
 
-  private async branchesToProcess(only?: string[]): Promise<string[]> {
-    const filter = only ? { branchId: { in: only } } : {};
+  private async registersToProcess(onlyBranches?: string[]): Promise<string[]> {
+    const filter = onlyBranches ? { branchId: { in: onlyBranches } } : {};
     const [records, closures] = await Promise.all([
       this.prisma.fiscalRecord.groupBy({
-        by: ['branchId'],
+        by: ['registerId'],
         where: { ...filter, transmissionStatus: { in: RETRYABLE } },
       }),
       this.prisma.fiscalClosure.groupBy({
-        by: ['branchId'],
+        by: ['registerId'],
         where: { ...filter, transmissionStatus: { in: RETRYABLE } },
       }),
     ]);
-    return [...new Set([...records, ...closures].map((row) => row.branchId))].sort();
+    return [...new Set([...records, ...closures].map((row) => row.registerId))].sort();
   }
 
-  private async claimLease(branchId: string, now: Date): Promise<boolean> {
+  private async claimLease(registerId: string, now: Date): Promise<boolean> {
     const sample =
-      (await this.prisma.fiscalRecord.findFirst({ where: { branchId }, select: { companyId: true } })) ??
-      (await this.prisma.fiscalClosure.findFirst({ where: { branchId }, select: { companyId: true } }));
+      (await this.prisma.fiscalRecord.findFirst({
+        where: { registerId },
+        select: { companyId: true, branchId: true },
+      })) ??
+      (await this.prisma.fiscalClosure.findFirst({
+        where: { registerId },
+        select: { companyId: true, branchId: true },
+      }));
     if (!sample) return false;
     const until = new Date(now.getTime() + LEASE_MS);
-    const rows = await this.prisma.$queryRaw<Array<{ branchId: string }>>`
-      INSERT INTO "FiscalTransmissionState" ("branchId", "companyId", "leaseOwner", "leaseUntil", "updatedAt")
-      VALUES (${branchId}, ${sample.companyId}, ${this.instanceId}, ${until}, NOW())
-      ON CONFLICT ("branchId") DO UPDATE
+    const rows = await this.prisma.$queryRaw<Array<{ registerId: string }>>`
+      INSERT INTO "FiscalTransmissionState" ("registerId", "branchId", "companyId", "leaseOwner", "leaseUntil", "updatedAt")
+      VALUES (${registerId}, ${sample.branchId}, ${sample.companyId}, ${this.instanceId}, ${until}, NOW())
+      ON CONFLICT ("registerId") DO UPDATE
         SET "leaseOwner" = EXCLUDED."leaseOwner", "leaseUntil" = EXCLUDED."leaseUntil", "updatedAt" = NOW()
         WHERE "FiscalTransmissionState"."leaseUntil" IS NULL
            OR "FiscalTransmissionState"."leaseUntil" < ${now}
            OR "FiscalTransmissionState"."leaseOwner" = EXCLUDED."leaseOwner"
-      RETURNING "branchId"`;
+      RETURNING "registerId"`;
     return rows.length > 0;
   }
 
-  private async releaseLease(branchId: string): Promise<void> {
+  private async releaseLease(registerId: string): Promise<void> {
     await this.prisma.fiscalTransmissionState.updateMany({
-      where: { branchId, leaseOwner: this.instanceId },
+      where: { registerId, leaseOwner: this.instanceId },
       data: { leaseOwner: null, leaseUntil: null },
     });
   }
 
-  private async issuerFor(record: { companyId: string; branchId: string }): Promise<BranchIssuer> {
-    const [company, branch] = await Promise.all([
+  private async issuerFor(record: {
+    companyId: string;
+    branchId: string;
+    registerId: string;
+  }): Promise<BranchIssuer> {
+    const [company, branch, register] = await Promise.all([
       this.prisma.company.findUnique({ where: { id: record.companyId }, select: { taxId: true } }),
-      this.prisma.branch.findUnique({
-        where: { id: record.branchId },
-        select: { fiscalModuleId: true, cashRegisterId: true },
+      this.prisma.branch.findUnique({ where: { id: record.branchId }, select: { fiscalModuleId: true } }),
+      this.prisma.cashRegister.findUnique({
+        where: { id: record.registerId },
+        select: { code: true, fiscalModuleId: true },
       }),
     ]);
     return {
       companyId: record.companyId,
       taxId: company?.taxId ?? null,
       branchId: record.branchId,
-      fiscalModuleId: branch?.fiscalModuleId ?? null,
-      cashRegisterId: branch?.cashRegisterId ?? null,
+      registerId: record.registerId,
+      fiscalModuleId: register?.fiscalModuleId ?? branch?.fiscalModuleId ?? null,
+      cashRegisterId: register?.code ?? null,
     };
   }
 
-  private async processBranch(branchId: string, now: Date, limit: number, result: ProcessResult) {
+  private async processRegister(registerId: string, now: Date, limit: number, result: ProcessResult) {
     // Un refus définitif bloque la suite : envoyer après un trou casserait la chaîne.
     const blocked = await this.prisma.fiscalRecord.findFirst({
-      where: { branchId, transmissionStatus: 'rejected' },
+      where: { registerId, transmissionStatus: 'rejected' },
       select: { id: true },
     });
     if (blocked) {
@@ -315,7 +330,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     }
 
     const records = await this.prisma.fiscalRecord.findMany({
-      where: { branchId, transmissionStatus: { in: RETRYABLE } },
+      where: { registerId, transmissionStatus: { in: RETRYABLE } },
       orderBy: { sequence: 'asc' },
       take: limit,
     });
@@ -339,7 +354,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     if (records.length === limit) return; // reste du lot au prochain passage
 
     const closures = await this.prisma.fiscalClosure.findMany({
-      where: { branchId, transmissionStatus: { notIn: ['transmitted'] } },
+      where: { registerId, transmissionStatus: { notIn: ['transmitted'] } },
       orderBy: { number: 'asc' },
     });
     for (const closure of closures) {
@@ -430,7 +445,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
 
   private async attempt(
     kind: 'record' | 'closure',
-    document: { id: string; companyId: string; branchId: string; transmissionAttempts: number },
+    document: { id: string; companyId: string; branchId: string; registerId: string; transmissionAttempts: number },
     envelope: FiscalEnvelope,
     now: Date,
     save: (data: Prisma.FiscalRecordUpdateInput & Prisma.FiscalClosureUpdateInput) => Promise<unknown>,
@@ -464,7 +479,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
             branchId: document.branchId,
             type: 'transmission_rejected',
             severity: 'alarm',
-            details: { kind, documentId: document.id, error: message },
+            details: { kind, documentId: document.id, registerId: document.registerId, error: message },
           },
         });
       } else {
@@ -474,13 +489,13 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  private async markSuccess(document: { companyId: string; branchId: string }, now: Date) {
+  private async markSuccess(document: { companyId: string; branchId: string; registerId: string }, now: Date) {
     const state = await this.prisma.fiscalTransmissionState.findUnique({
-      where: { branchId: document.branchId },
+      where: { registerId: document.registerId },
     });
     if (state?.outageStartedAt) {
       await this.prisma.fiscalTransmissionOutage.updateMany({
-        where: { branchId: document.branchId, endedAt: null },
+        where: { registerId: document.registerId, endedAt: null },
         data: { endedAt: now },
       });
       await this.prisma.fiscalAuditEvent.create({
@@ -490,6 +505,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
           type: 'transmission_restored',
           severity: 'info',
           details: {
+            registerId: document.registerId,
             outageStartedAt: state.outageStartedAt.toISOString(),
             durationMinutes: Math.round((now.getTime() - state.outageStartedAt.getTime()) / 60_000),
           },
@@ -497,7 +513,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
       });
     }
     await this.prisma.fiscalTransmissionState.update({
-      where: { branchId: document.branchId },
+      where: { registerId: document.registerId },
       data: {
         lastAttemptAt: now,
         lastSuccessAt: now,
@@ -509,13 +525,17 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
     });
   }
 
-  private async markFailure(document: { companyId: string; branchId: string }, now: Date, message: string) {
+  private async markFailure(
+    document: { companyId: string; branchId: string; registerId: string },
+    now: Date,
+    message: string,
+  ) {
     const state = await this.prisma.fiscalTransmissionState.findUnique({
-      where: { branchId: document.branchId },
+      where: { registerId: document.registerId },
     });
     const startingOutage = !state?.outageStartedAt;
     await this.prisma.fiscalTransmissionState.update({
-      where: { branchId: document.branchId },
+      where: { registerId: document.registerId },
       data: {
         lastAttemptAt: now,
         lastError: message,
@@ -528,6 +548,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
         data: {
           companyId: document.companyId,
           branchId: document.branchId,
+          registerId: document.registerId,
           startedAt: now,
           lastError: message,
         },
@@ -538,12 +559,12 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
           branchId: document.branchId,
           type: 'transmission_outage_started',
           severity: 'warning',
-          details: { error: message },
+          details: { registerId: document.registerId, error: message },
         },
       });
     } else {
       await this.prisma.fiscalTransmissionOutage.updateMany({
-        where: { branchId: document.branchId, endedAt: null },
+        where: { registerId: document.registerId, endedAt: null },
         data: { lastError: message },
       });
     }
@@ -571,6 +592,7 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
           type: level === 2 ? 'transmission_outage_72h' : 'transmission_outage_24h',
           severity: level === 2 ? 'alarm' : 'warning',
           details: {
+            registerId: state.registerId,
             outageStartedAt: state.outageStartedAt.toISOString(),
             hours: Math.floor(duration / 3_600_000),
             rule:
@@ -581,19 +603,22 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
         },
       });
       await this.prisma.fiscalTransmissionState.update({
-        where: { branchId: state.branchId },
+        where: { registerId: state.registerId },
         data: { outageAlertLevel: level },
       });
     }
 
     const year = Number(tunisBusinessDate(now).slice(0, 4));
-    const days = outageDaysInYear(await this.outagesForYear(state.branchId, year), year, now);
+    const days = outageDaysInYear(await this.outagesForYear([state.registerId], year), year, now);
     if (days > MAX_OUTAGE_DAYS_PER_YEAR) {
       const already = await this.prisma.fiscalAuditEvent.findFirst({
         where: {
           branchId: state.branchId,
           type: 'transmission_outage_annual_limit',
-          details: { path: ['year'], equals: year },
+          AND: [
+            { details: { path: ['year'], equals: year } },
+            { details: { path: ['registerId'], equals: state.registerId } },
+          ],
         },
         select: { id: true },
       });
@@ -604,30 +629,39 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
             branchId: state.branchId,
             type: 'transmission_outage_annual_limit',
             severity: 'alarm',
-            details: { year, days, limit: MAX_OUTAGE_DAYS_PER_YEAR },
+            details: { year, days, limit: MAX_OUTAGE_DAYS_PER_YEAR, registerId: state.registerId },
           },
         });
       }
     }
   }
 
-  private outagesForYear(branchId: string, year: number) {
+  private outagesForYear(registerIds: string[], year: number) {
     // Marge d'un jour pour couvrir le décalage UTC / heure de Tunis.
     const from = new Date(Date.UTC(year, 0, 1) - 24 * 3_600_000);
     const to = new Date(Date.UTC(year + 1, 0, 1) + 24 * 3_600_000);
     return this.prisma.fiscalTransmissionOutage.findMany({
-      where: { branchId, startedAt: { lt: to }, OR: [{ endedAt: null }, { endedAt: { gt: from } }] },
+      where: {
+        registerId: { in: registerIds },
+        startedAt: { lt: to },
+        OR: [{ endedAt: null }, { endedAt: { gt: from } }],
+      },
       orderBy: { startedAt: 'asc' },
     });
   }
 
-  /** Vue d'ensemble de la liaison pour un établissement (tableau de bord). */
+  /** Vue d'ensemble de la liaison pour un établissement, avec le détail par caisse. */
   async overview(companyId: string, branchId: string, now = new Date()) {
     const year = Number(tunisBusinessDate(now).slice(0, 4));
-    const [state, counts, closureCounts, oldestPending, outages, rejected] = await Promise.all([
-      this.prisma.fiscalTransmissionState.findUnique({ where: { branchId } }),
+    const [states, registers, counts, closureCounts, oldestPending, rejected] = await Promise.all([
+      this.prisma.fiscalTransmissionState.findMany({ where: { companyId, branchId } }),
+      this.prisma.cashRegister.findMany({
+        where: { companyId, branchId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true, name: true, code: true, isActive: true },
+      }),
       this.prisma.fiscalRecord.groupBy({
-        by: ['transmissionStatus'],
+        by: ['registerId', 'transmissionStatus'],
         where: { companyId, branchId },
         _count: { _all: true },
       }),
@@ -638,47 +672,81 @@ export class FiscalTransmissionService implements OnModuleInit, OnModuleDestroy 
       }),
       this.prisma.fiscalRecord.findFirst({
         where: { companyId, branchId, transmissionStatus: { not: 'transmitted' } },
-        orderBy: { sequence: 'asc' },
-        select: { sequence: true, createdAt: true, transmissionError: true, nextTransmissionAt: true },
+        orderBy: { createdAt: 'asc' },
+        select: { sequence: true, registerId: true, createdAt: true, transmissionError: true, nextTransmissionAt: true },
       }),
-      this.outagesForYear(branchId, year),
       this.prisma.fiscalRecord.findMany({
         where: { companyId, branchId, transmissionStatus: 'rejected' },
-        orderBy: { sequence: 'asc' },
+        orderBy: [{ registerId: 'asc' }, { sequence: 'asc' }],
         take: 20,
-        select: { id: true, sequence: true, ticketNumber: true, transmissionError: true },
+        select: { id: true, registerId: true, sequence: true, ticketNumber: true, transmissionError: true },
       }),
     ]);
-    const byStatus = (rows: Array<{ transmissionStatus: string; _count: { _all: number } }>) =>
-      Object.fromEntries(rows.map((row) => [row.transmissionStatus, row._count._all])) as Record<string, number>;
+    const registerIds = [
+      ...new Set([...registers.map((register) => register.id), ...states.map((state) => state.registerId)]),
+    ];
+    const outages = await this.outagesForYear(registerIds, year);
+    const stateById = new Map(states.map((state) => [state.registerId, state]));
+    const sum = (rows: Array<{ transmissionStatus: string; _count: { _all: number } }>) => {
+      const result: Record<string, number> = {};
+      for (const row of rows) result[row.transmissionStatus] = (result[row.transmissionStatus] ?? 0) + row._count._all;
+      return result;
+    };
+    const perRegister = registers
+      .map((register) => {
+        const state = stateById.get(register.id);
+        const own = outages.filter((outage) => outage.registerId === register.id);
+        return {
+          registerId: register.id,
+          name: register.name,
+          code: register.code,
+          isActive: register.isActive,
+          records: sum(counts.filter((row) => row.registerId === register.id)),
+          lastSuccessAt: state?.lastSuccessAt?.toISOString() ?? null,
+          lastError: state?.lastError ?? null,
+          outageStartedAt: state?.outageStartedAt?.toISOString() ?? null,
+          outageDaysThisYear: outageDaysInYear(own, year, now),
+        };
+      })
+      .filter((entry) => entry.isActive || Object.keys(entry.records).length > 0);
+    const names = new Map(registers.map((register) => [register.id, register.name]));
+    const latest = (values: Array<Date | null | undefined>) =>
+      values.filter((value): value is Date => Boolean(value)).sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    const earliest = (values: Array<Date | null | undefined>) =>
+      values.filter((value): value is Date => Boolean(value)).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    const failing = states.filter((state) => state.lastError && state.outageStartedAt);
     return {
       configured: this.isConfigured(),
       gateway: this.isConfigured() ? this.gateway.name : null,
-      records: byStatus(counts),
-      closures: byStatus(closureCounts),
+      records: sum(counts),
+      closures: sum(closureCounts),
       oldestPending: oldestPending
         ? {
             sequence: oldestPending.sequence,
+            registerName: names.get(oldestPending.registerId) ?? null,
             createdAt: oldestPending.createdAt.toISOString(),
             error: oldestPending.transmissionError,
             nextAttemptAt: oldestPending.nextTransmissionAt?.toISOString() ?? null,
           }
         : null,
-      lastSuccessAt: state?.lastSuccessAt?.toISOString() ?? null,
-      lastAttemptAt: state?.lastAttemptAt?.toISOString() ?? null,
-      lastError: state?.lastError ?? null,
-      outageStartedAt: state?.outageStartedAt?.toISOString() ?? null,
-      outageDaysThisYear: outageDaysInYear(outages, year, now),
+      lastSuccessAt: latest(states.map((state) => state.lastSuccessAt))?.toISOString() ?? null,
+      lastAttemptAt: latest(states.map((state) => state.lastAttemptAt))?.toISOString() ?? null,
+      lastError: failing[0]?.lastError ?? null,
+      outageStartedAt: earliest(states.map((state) => state.outageStartedAt))?.toISOString() ?? null,
+      // Art. 13 s'applique à chaque caisse : la plus touchée fait foi.
+      outageDaysThisYear: Math.max(0, ...perRegister.map((entry) => entry.outageDaysThisYear)),
       maxOutageDaysPerYear: MAX_OUTAGE_DAYS_PER_YEAR,
       recentOutages: outages
         .slice(-10)
         .reverse()
         .map((outage) => ({
+          registerName: names.get(outage.registerId) ?? null,
           startedAt: outage.startedAt.toISOString(),
           endedAt: outage.endedAt?.toISOString() ?? null,
           lastError: outage.lastError,
         })),
-      rejected,
+      rejected: rejected.map((row) => ({ ...row, registerName: names.get(row.registerId) ?? null })),
+      registers: perRegister,
     };
   }
 

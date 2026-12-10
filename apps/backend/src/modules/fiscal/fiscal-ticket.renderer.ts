@@ -19,6 +19,8 @@ export type FiscalTicketPayload = {
   branch: { id: string; name: string; address: string | null };
   fiscalModuleId: string | null;
   cashRegisterId: string | null;
+  /** Nom de la caisse (absent des tickets antérieurs au multi-caisse). */
+  cashRegisterName?: string | null;
   saleId: string | null;
   refundId: string | null;
   originalTicketNumber: string | null;
@@ -138,7 +140,13 @@ export function renderTicketLines(
     lines.push(justify('Enregistré le', formatDate(payload.recordedAt), width));
   }
   lines.push(justify('Module fiscal', payload.fiscalModuleId ?? 'NON HOMOLOGUÉ', width));
-  lines.push(justify('Caisse', payload.cashRegisterId ?? payload.branch.name, width));
+  lines.push(
+    justify(
+      'Caisse',
+      [payload.cashRegisterName, payload.cashRegisterId].filter(Boolean).join(' · ') || payload.branch.name,
+      width,
+    ),
+  );
   if (payload.cashierId) lines.push(justify('Agent', payload.cashierId.slice(0, 8), width));
   if (payload.customerName) lines.push(justify('Client', payload.customerName, width));
   if (payload.reason) lines.push(`Motif : ${payload.reason}`.slice(0, width));

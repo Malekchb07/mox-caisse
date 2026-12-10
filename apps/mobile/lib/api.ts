@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { useSettingsStore } from '../src/state/settingsStore';
 import type {
   DiningTableEvent,
   FiscalTicket,
@@ -20,9 +21,26 @@ const API_BASE_URL = (configuredApiUrl || `http://${expoHost || 'localhost'}:300
   '',
 );
 
+// Établissement de la session : la caisse mémorisée n'est envoyée que si elle
+// appartient à cet établissement (téléphone réutilisé pour un autre commerce).
+let sessionBranchId: string | null = null;
+
+export function setApiSessionBranch(branchId: string | null) {
+  sessionBranchId = branchId;
+}
+
+/** Caisse de ce téléphone pour l'établissement de la session, si elle est choisie. */
+export function deviceRegisterId(): string | null {
+  const register = useSettingsStore.getState().register;
+  return register && register.branchId === sessionBranchId ? register.id : null;
+}
+
 async function fetchApi(path: string, init: RequestInit): Promise<Response> {
+  const registerId = deviceRegisterId();
+  const headers = new Headers(init.headers);
+  if (registerId && !headers.has('X-Cash-Register-Id')) headers.set('X-Cash-Register-Id', registerId);
   try {
-    return await fetch(`${API_BASE_URL}${path}`, init);
+    return await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
   } catch (error) {
     const detail = error instanceof Error ? ` (${error.message})` : '';
     throw new Error(
@@ -61,6 +79,8 @@ export type CreateSalePayload = {
   paymentMethod: 'cash' | 'card' | 'mobile';
   amountReceived?: number;
   createdAt: string;
+  /** Caisse du moment de la vente (une vente hors ligne la garde à la synchronisation). */
+  registerId?: string;
   items: Array<{
     productId: number;
     quantity: number;
@@ -145,6 +165,23 @@ async function readApiError(response: Response, fallback: string): Promise<ApiRe
     typeof details?.code === 'string' ? details.code : undefined,
     Array.isArray(details?.conflicts) ? (details.conflicts as SaleCatalogConflict[]) : undefined,
   );
+}
+
+export type CashRegisterInfo = {
+  id: string;
+  branchId: string;
+  code: string;
+  name: string;
+  fiscalModuleId: string | null;
+  isActive: boolean;
+};
+
+export async function getCashRegisters(token: string): Promise<CashRegisterInfo[]> {
+  const response = await fetchApi('/fiscal/registers', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible de charger les caisses.');
+  return (await response.json()) as CashRegisterInfo[];
 }
 
 export async function getProducts(token: string): Promise<Product[]> {

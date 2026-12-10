@@ -21,6 +21,8 @@ import {
 
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
+import { CashRegistersService } from '../fiscal/cash-registers.service';
+import { RequestedRegister } from '../fiscal/register.decorator';
 import {
   CloseHospitalityOrderDto,
   CreateDiningTableDto,
@@ -35,7 +37,10 @@ type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: s
 @Controller('hospitality')
 @UseGuards(RolesGuard)
 export class HospitalityController {
-  constructor(private readonly hospitalityService: HospitalityService) {}
+  constructor(
+    private readonly hospitalityService: HospitalityService,
+    private readonly registers: CashRegistersService,
+  ) {}
 
   @Roles('waiter', 'cashier', 'manager', 'owner')
   @Get('tables')
@@ -117,12 +122,14 @@ export class HospitalityController {
 
   @Roles('waiter', 'cashier', 'manager', 'owner')
   @Post('orders/:orderId/close')
-  closeOrder(
+  async closeOrder(
     @Param('orderId') orderId: string,
     @Body() input: CloseHospitalityOrderDto,
     @Req() request: AuthenticatedRequest,
+    @RequestedRegister() registerId: string | null,
   ): Promise<SaleEvent> {
-    return this.hospitalityService.closeOrder(orderId, this.scope(request), input);
+    const register = await this.registers.resolve(request.user, registerId);
+    return this.hospitalityService.closeOrder(orderId, this.scope(request), input, register.id);
   }
 
   private scope(request: AuthenticatedRequest) {

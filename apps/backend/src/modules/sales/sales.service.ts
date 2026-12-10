@@ -57,8 +57,9 @@ export class SalesService {
     companyId: string,
     branchId: string,
     actorUserId: string,
+    registerId: string,
   ): Promise<boolean> {
-    return this.salesRepository.remove(id, companyId, branchId, actorUserId);
+    return this.salesRepository.remove(id, companyId, branchId, actorUserId, registerId);
   }
 
   async refund(
@@ -67,11 +68,12 @@ export class SalesService {
     branchId: string,
     actorUserId: string,
     reason: string,
+    registerId: string,
   ): Promise<SaleEvent> {
     const trimmedReason = reason.trim();
     if (!trimmedReason) {
       throw new BadRequestException('Le motif du remboursement est obligatoire.');
     }
-    return this.salesRepository.refund(id, companyId, branchId, actorUserId, trimmedReason);
+    return this.salesRepository.refund(id, companyId, branchId, actorUserId, trimmedReason, registerId);
   }
 }

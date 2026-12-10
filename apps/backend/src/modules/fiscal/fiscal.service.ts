@@ -6,13 +6,14 @@ import {
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
-import { FiscalOperationType, FiscalRecord, FiscalTicketType, Prisma } from '@prisma/client';
+import { CashRegister, FiscalOperationType, FiscalRecord, FiscalTicketType, Prisma } from '@prisma/client';
 import { connect } from 'node:net';
 import QRCode from 'qrcode';
 
 import { FiscalTicketRef } from '@caisse/types';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { CashRegistersService } from './cash-registers.service';
 import { FiscalTransmissionService } from './fiscal-transmission.service';
 import {
   FiscalTicketPayload,
@@ -73,6 +74,7 @@ export type FiscalTicketSummary = FiscalTicketRef;
 
 type AppendInput = {
   scope: FiscalScope;
+  register: CashRegister;
   operationType: FiscalOperationType;
   ticketType: FiscalTicketType;
   operationAt: Date;
@@ -87,7 +89,7 @@ type AppendInput = {
 };
 
 type SequenceRow = {
-  branchId: string;
+  registerId: string;
   lastSequence: number;
   lastHash: string;
   lastClosureNumber: number;
@@ -102,7 +104,14 @@ export class FiscalService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly transmission: FiscalTransmissionService,
+    private readonly registers: CashRegistersService,
   ) {}
+
+  private async registerById(client: Tx | PrismaService, registerId: string, branchId: string) {
+    const register = await client.cashRegister.findFirst({ where: { id: registerId, branchId } });
+    if (!register) throw new NotFoundException('Caisse introuvable pour le journal fiscal.');
+    return register;
+  }
 
   async onModuleInit(): Promise<void> {
     // Verrou consultatif : plusieurs instances peuvent démarrer simultanément.
@@ -119,9 +128,15 @@ export class FiscalService implements OnModuleInit {
   // Enregistrement (appelé dans la transaction métier de la vente)
   // ---------------------------------------------------------------------------
 
-  async recordSale(tx: Tx, sale: SaleForFiscal, userId: string): Promise<FiscalTicketSummary> {
+  async recordSale(
+    tx: Tx,
+    sale: SaleForFiscal,
+    userId: string,
+    registerId: string,
+  ): Promise<FiscalTicketSummary> {
     const record = await this.append(tx, {
       scope: { companyId: sale.companyId, branchId: sale.branchId, userId },
+      register: await this.registerById(tx, registerId, sale.branchId),
       operationType: 'sale',
       ticketType: 'normal',
       operationAt: sale.createdAt,
@@ -141,12 +156,14 @@ export class FiscalService implements OnModuleInit {
     sale: SaleForFiscal,
     refund: { id: string; reason: string; createdAt: Date },
     userId: string,
+    registerId: string,
   ): Promise<FiscalTicketSummary> {
     const original = await tx.fiscalRecord.findFirst({
       where: { saleId: sale.id, operationType: 'sale', ticketType: 'normal' },
     });
     const record = await this.append(tx, {
       scope: { companyId: sale.companyId, branchId: sale.branchId, userId },
+      register: await this.registerById(tx, registerId, sale.branchId),
       operationType: 'refund',
       ticketType: 'normal',
       operationAt: refund.createdAt,
@@ -172,8 +189,10 @@ export class FiscalService implements OnModuleInit {
         throw new BadRequestException('Seul un ticket original peut être dupliqué.');
       }
       const payload = original.payload as unknown as FiscalTicketPayload;
+      // La copie est journalisée sur la caisse qui a émis l'original.
       const record = await this.append(tx, {
         scope,
+        register: await this.registerById(tx, original.registerId, original.branchId),
         operationType: original.operationType,
         ticketType: 'copy',
         operationAt: original.operationAt,
@@ -206,6 +225,7 @@ export class FiscalService implements OnModuleInit {
    */
   async recordTraining(
     scope: FiscalScope,
+    registerId: string,
     input: {
       items: Array<{ productId: number; quantity: number }>;
       discount: number;
@@ -243,6 +263,7 @@ export class FiscalService implements OnModuleInit {
       const now = new Date();
       const record = await this.append(tx, {
         scope,
+        register: await this.registerById(tx, registerId, scope.branchId),
         operationType: 'training',
         ticketType: 'normal',
         operationAt: now,
@@ -290,22 +311,25 @@ export class FiscalService implements OnModuleInit {
     });
   }
 
-  private async lockSequence(tx: Tx, companyId: string, branchId: string): Promise<SequenceRow> {
+  private async lockSequence(tx: Tx, register: CashRegister): Promise<SequenceRow> {
     await tx.$executeRaw`
-      INSERT INTO "FiscalSequence" ("branchId", "companyId", "updatedAt")
-      VALUES (${branchId}, ${companyId}, NOW())
-      ON CONFLICT ("branchId") DO NOTHING`;
+      INSERT INTO "FiscalSequence" ("registerId", "branchId", "companyId", "updatedAt")
+      VALUES (${register.id}, ${register.branchId}, ${register.companyId}, NOW())
+      ON CONFLICT ("registerId") DO NOTHING`;
     const rows = await tx.$queryRaw<SequenceRow[]>`
-      SELECT "branchId", "lastSequence", "lastHash", "lastClosureNumber", "lastClosureHash", "grandTotalMillimes"
-      FROM "FiscalSequence" WHERE "branchId" = ${branchId} FOR UPDATE`;
+      SELECT "registerId", "lastSequence", "lastHash", "lastClosureNumber", "lastClosureHash", "grandTotalMillimes"
+      FROM "FiscalSequence" WHERE "registerId" = ${register.id} FOR UPDATE`;
     const row = rows[0];
     if (!row) throw new ConflictException('Compteur fiscal indisponible.');
     return row;
   }
 
   private async append(tx: Tx, input: AppendInput): Promise<FiscalRecord> {
-    const { scope, sale } = input;
-    const sequenceRow = await this.lockSequence(tx, scope.companyId, scope.branchId);
+    const { scope, sale, register } = input;
+    if (register.branchId !== scope.branchId || register.companyId !== scope.companyId) {
+      throw new BadRequestException('Caisse d’un autre établissement.');
+    }
+    const sequenceRow = await this.lockSequence(tx, register);
     const branch = await tx.branch.findFirst({
       where: { id: scope.branchId, companyId: scope.companyId },
       include: { company: true },
@@ -345,8 +369,9 @@ export class FiscalService implements OnModuleInit {
         phone: branch.company.phone,
       },
       branch: { id: branch.id, name: branch.name, address: branch.address },
-      fiscalModuleId: branch.fiscalModuleId,
-      cashRegisterId: branch.cashRegisterId,
+      fiscalModuleId: register.fiscalModuleId ?? branch.fiscalModuleId,
+      cashRegisterId: register.code,
+      cashRegisterName: register.name,
       saleId: input.saleId,
       refundId: input.refundId,
       originalTicketNumber: input.originalRecord?.ticketNumber ?? null,
@@ -381,6 +406,7 @@ export class FiscalService implements OnModuleInit {
       data: {
         companyId: scope.companyId,
         branchId: scope.branchId,
+        registerId: register.id,
         sequence,
         ticketNumber,
         operationType: input.operationType,
@@ -397,8 +423,8 @@ export class FiscalService implements OnModuleInit {
         paymentMethod: sale.paymentMethod,
         amountPaidMillimes: payload.payment.amountPaidMillimes,
         changeMillimes: payload.payment.changeMillimes,
-        fiscalModuleId: branch.fiscalModuleId,
-        cashRegisterId: branch.cashRegisterId,
+        fiscalModuleId: payload.fiscalModuleId,
+        cashRegisterId: register.code,
         payload: payload as unknown as Prisma.InputJsonValue,
         previousHash: sequenceRow.lastHash,
         hash,
@@ -408,7 +434,7 @@ export class FiscalService implements OnModuleInit {
       },
     });
     await tx.fiscalSequence.update({
-      where: { branchId: scope.branchId },
+      where: { registerId: register.id },
       data: {
         lastSequence: sequence,
         lastHash: hash,
@@ -484,11 +510,12 @@ export class FiscalService implements OnModuleInit {
 
   async listRecords(
     scope: { companyId: string; branchId: string },
-    query: { page: number; pageSize: number; from?: string; to?: string },
+    query: { page: number; pageSize: number; from?: string; to?: string; registerId?: string },
   ) {
     const where: Prisma.FiscalRecordWhereInput = {
       companyId: scope.companyId,
       branchId: scope.branchId,
+      ...(query.registerId ? { registerId: query.registerId } : {}),
       ...(query.from || query.to
         ? {
             createdAt: {
@@ -501,11 +528,12 @@ export class FiscalService implements OnModuleInit {
     const [items, total] = await Promise.all([
       this.prisma.fiscalRecord.findMany({
         where,
-        orderBy: { sequence: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { sequence: 'desc' }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
         select: {
           id: true,
+          registerId: true,
           ticketNumber: true,
           sequence: true,
           operationType: true,
@@ -725,38 +753,84 @@ export class FiscalService implements OnModuleInit {
   }
 
   /** Rapport X : état financier des opérations non encore clôturées, sans écriture. */
-  async xReport(scope: { companyId: string; branchId: string }) {
+  /**
+   * Rapport X : état des opérations non clôturées, sans écriture. Pour une
+   * caisse donnée, ou pour tout l'établissement (toutes caisses confondues,
+   * avec le détail par caisse).
+   */
+  async xReport(scope: { companyId: string; branchId: string }, registerId: string | null) {
     const records = await this.prisma.fiscalRecord.findMany({
-      where: { companyId: scope.companyId, branchId: scope.branchId, closureId: null },
-      orderBy: { sequence: 'asc' },
+      where: {
+        companyId: scope.companyId,
+        branchId: scope.branchId,
+        closureId: null,
+        ...(registerId ? { registerId } : {}),
+      },
+      orderBy: [{ registerId: 'asc' }, { sequence: 'asc' }],
     });
-    const sequence = await this.prisma.fiscalSequence.findUnique({
-      where: { branchId: scope.branchId },
-    });
+    const [sequences, registers] = await Promise.all([
+      this.prisma.fiscalSequence.findMany({
+        where: { branchId: scope.branchId, companyId: scope.companyId, ...(registerId ? { registerId } : {}) },
+      }),
+      this.registers.list(scope.companyId, scope.branchId, true),
+    ]);
+    const names = await this.userNames(this.prisma, records.map((record) => record.userId));
+    const summary = this.aggregate(records, names);
+    const registerBreakdown = registers
+      .filter((register) => !registerId || register.id === registerId)
+      .map((register) => {
+        const own = records.filter((record) => record.registerId === register.id);
+        const part = this.aggregate(own);
+        return {
+          registerId: register.id,
+          code: register.code,
+          name: register.name,
+          isActive: register.isActive,
+          recordCount: part.recordCount,
+          firstSequence: part.firstSequence,
+          lastSequence: part.lastSequence,
+          netTtcMillimes: part.netTtcMillimes,
+          paymentBreakdown: part.paymentBreakdown,
+          oldestUnclosedAt: own[0]?.createdAt.toISOString() ?? null,
+        };
+      })
+      .filter((entry) => entry.isActive || entry.recordCount > 0);
+    const oldest = records.reduce<Date | null>(
+      (min, record) => (!min || record.createdAt < min ? record.createdAt : min),
+      null,
+    );
     return {
       generatedAt: new Date().toISOString(),
       businessDate: tunisBusinessDate(new Date()),
-      ...this.aggregate(records, await this.userNames(this.prisma, records.map((record) => record.userId))),
-      grandTotalMillimes: (sequence?.grandTotalMillimes ?? 0n).toString(),
-      oldestUnclosedAt: records[0]?.createdAt.toISOString() ?? null,
+      registerId,
+      ...summary,
+      // Les numéros n'ont de sens que pour une caisse : chaque caisse a sa numérotation.
+      ...(registerId ? {} : { firstSequence: null, lastSequence: null }),
+      grandTotalMillimes: sequences.reduce((sum, row) => sum + row.grandTotalMillimes, 0n).toString(),
+      oldestUnclosedAt: oldest?.toISOString() ?? null,
+      registerBreakdown,
     };
   }
 
   /** Rapport Z : clôture quotidienne chaînée de toutes les opérations non clôturées. */
-  async closeDay(scope: FiscalScope) {
+  async closeDay(scope: FiscalScope, registerId: string) {
     return this.prisma.$transaction(async (tx) => {
-      const sequenceRow = await this.lockSequence(tx, scope.companyId, scope.branchId);
+      const register = await this.registerById(tx, registerId, scope.branchId);
+      const sequenceRow = await this.lockSequence(tx, register);
       const businessDate = tunisBusinessDate(new Date());
       const existing = await tx.fiscalClosure.findFirst({
-        where: { branchId: scope.branchId, businessDate },
+        where: { registerId: register.id, businessDate },
       });
       if (existing) {
-        throw new ConflictException(`La journée du ${businessDate} est déjà clôturée.`);
+        throw new ConflictException(
+          `La journée du ${businessDate} est déjà clôturée pour la caisse « ${register.name} ».`,
+        );
       }
       const records = await tx.fiscalRecord.findMany({
         where: {
           companyId: scope.companyId,
           branchId: scope.branchId,
+          registerId: register.id,
           closureId: null,
           sequence: { lte: sequenceRow.lastSequence },
         },
@@ -771,6 +845,8 @@ export class FiscalService implements OnModuleInit {
         businessDate,
         companyId: scope.companyId,
         branchId: scope.branchId,
+        registerId: register.id,
+        registerCode: register.code,
         closedById: scope.userId,
         createdAt: createdAt.toISOString(),
         ...summary,
@@ -782,6 +858,7 @@ export class FiscalService implements OnModuleInit {
         data: {
           companyId: scope.companyId,
           branchId: scope.branchId,
+          registerId: register.id,
           number,
           businessDate,
           firstSequence: summary.firstSequence,
@@ -815,10 +892,12 @@ export class FiscalService implements OnModuleInit {
         });
       }
       await tx.fiscalSequence.update({
-        where: { branchId: scope.branchId },
+        where: { registerId: register.id },
         data: { lastClosureNumber: number, lastClosureHash: hash },
       });
       await this.audit(tx, scope, 'daily_closure', 'info', {
+        registerId: register.id,
+        registerName: register.name,
         closureNumber: number,
         businessDate,
         recordCount: summary.recordCount,
@@ -827,10 +906,10 @@ export class FiscalService implements OnModuleInit {
     });
   }
 
-  async listClosures(scope: { companyId: string; branchId: string }, limit = 60) {
+  async listClosures(scope: { companyId: string; branchId: string }, registerId: string | null, limit = 60) {
     const closures = await this.prisma.fiscalClosure.findMany({
-      where: { companyId: scope.companyId, branchId: scope.branchId },
-      orderBy: { number: 'desc' },
+      where: { companyId: scope.companyId, branchId: scope.branchId, ...(registerId ? { registerId } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { number: 'desc' }],
       take: limit,
     });
     return closures.map((closure) => this.toClosureEvent(closure));
@@ -857,8 +936,63 @@ export class FiscalService implements OnModuleInit {
   // Contrôle d'intégrité et conformité
   // ---------------------------------------------------------------------------
 
-  /** Recalcule toute la chaîne d'empreintes du journal et des clôtures. */
-  async verifyChain(scope: FiscalScope) {
+  /** Recalcule la chaîne d'empreintes du journal et des clôtures de chaque caisse. */
+  async verifyChain(scope: FiscalScope, registerId: string | null = null) {
+    const [sequences, registers] = await Promise.all([
+      this.prisma.fiscalSequence.findMany({
+        where: { branchId: scope.branchId, companyId: scope.companyId },
+        select: { registerId: true },
+      }),
+      this.registers.list(scope.companyId, scope.branchId, true),
+    ]);
+    const recordRegisters = await this.prisma.fiscalRecord.groupBy({
+      by: ['registerId'],
+      where: { branchId: scope.branchId, companyId: scope.companyId },
+    });
+    const ids = [
+      ...new Set([...sequences, ...recordRegisters].map((row) => row.registerId)),
+    ].filter((id) => !registerId || id === registerId);
+    const names = new Map(registers.map((register) => [register.id, register.name]));
+
+    const anomalies: Array<{
+      kind: string;
+      registerId: string;
+      registerName: string;
+      sequence?: number;
+      number?: number;
+      detail: string;
+    }> = [];
+    let checkedRecords = 0;
+    let checkedClosures = 0;
+    const perRegister: Array<{ registerId: string; name: string; lastSequence: number; valid: boolean }> = [];
+    for (const id of ids.sort()) {
+      const result = await this.verifyRegister(scope, id);
+      const name = names.get(id) ?? id;
+      anomalies.push(...result.anomalies.map((anomaly) => ({ ...anomaly, registerId: id, registerName: name })));
+      checkedRecords += result.checkedRecords;
+      checkedClosures += result.checkedClosures;
+      perRegister.push({ registerId: id, name, lastSequence: result.lastSequence, valid: result.anomalies.length === 0 });
+    }
+
+    const valid = anomalies.length === 0;
+    await this.audit(this.prisma, scope, 'chain_verification', valid ? 'info' : 'alarm', {
+      checkedRecords,
+      checkedClosures,
+      registers: perRegister,
+      anomalies: anomalies.slice(0, 50),
+    });
+    return {
+      valid,
+      checkedRecords,
+      checkedClosures,
+      lastSequence: perRegister.length === 1 ? perRegister[0].lastSequence : null,
+      registers: perRegister,
+      anomalies,
+      verifiedAt: new Date().toISOString(),
+    };
+  }
+
+  private async verifyRegister(scope: FiscalScope, registerId: string) {
     const anomalies: Array<{ kind: string; sequence?: number; number?: number; detail: string }> = [];
     let previousHash = GENESIS_HASH;
     let expectedSequence = 1;
@@ -867,7 +1001,7 @@ export class FiscalService implements OnModuleInit {
     const batchSize = 1000;
     for (;;) {
       const batch = await this.prisma.fiscalRecord.findMany({
-        where: { branchId: scope.branchId, companyId: scope.companyId, sequence: { gt: cursor } },
+        where: { registerId, branchId: scope.branchId, companyId: scope.companyId, sequence: { gt: cursor } },
         orderBy: { sequence: 'asc' },
         take: batchSize,
       });
@@ -898,18 +1032,19 @@ export class FiscalService implements OnModuleInit {
       cursor = batch[batch.length - 1].sequence;
     }
 
-    const sequenceRow = await this.prisma.fiscalSequence.findUnique({
-      where: { branchId: scope.branchId },
-    });
+    const sequenceRow = await this.prisma.fiscalSequence.findUnique({ where: { registerId } });
     if (sequenceRow && (sequenceRow.lastSequence !== expectedSequence - 1 || sequenceRow.lastHash !== previousHash)) {
       anomalies.push({
         kind: 'counter_mismatch',
         detail: `Compteur ${sequenceRow.lastSequence}, dernier enregistrement ${expectedSequence - 1}.`,
       });
     }
+    if (!sequenceRow && checked > 0) {
+      anomalies.push({ kind: 'counter_missing', detail: 'Compteur de la caisse introuvable.' });
+    }
 
     const closures = await this.prisma.fiscalClosure.findMany({
-      where: { branchId: scope.branchId, companyId: scope.companyId },
+      where: { registerId, branchId: scope.branchId, companyId: scope.companyId },
       orderBy: { number: 'asc' },
     });
     let previousClosureHash = GENESIS_HASH;
@@ -922,21 +1057,7 @@ export class FiscalService implements OnModuleInit {
       }
       previousClosureHash = closure.hash;
     });
-
-    const valid = anomalies.length === 0;
-    await this.audit(this.prisma, scope, 'chain_verification', valid ? 'info' : 'alarm', {
-      checkedRecords: checked,
-      checkedClosures: closures.length,
-      anomalies: anomalies.slice(0, 50),
-    });
-    return {
-      valid,
-      checkedRecords: checked,
-      checkedClosures: closures.length,
-      lastSequence: expectedSequence - 1,
-      anomalies,
-      verifiedAt: new Date().toISOString(),
-    };
+    return { anomalies, checkedRecords: checked, checkedClosures: closures.length, lastSequence: expectedSequence - 1 };
   }
 
   async listAudit(scope: { companyId: string; branchId: string }, limit = 100) {
@@ -954,16 +1075,16 @@ export class FiscalService implements OnModuleInit {
       include: { company: true },
     });
     if (!branch) throw new NotFoundException('Établissement introuvable.');
-    const [sequence, lastClosure, oldestUnclosed, pendingTransmissions, alarms, productsWithoutRate] =
+    const [sequences, lastClosure, oldestUnclosed, pendingTransmissions, alarms, productsWithoutRate] =
       await Promise.all([
-        this.prisma.fiscalSequence.findUnique({ where: { branchId: scope.branchId } }),
+        this.prisma.fiscalSequence.findMany({ where: { branchId: scope.branchId } }),
         this.prisma.fiscalClosure.findFirst({
           where: { branchId: scope.branchId },
-          orderBy: { number: 'desc' },
+          orderBy: { createdAt: 'desc' },
         }),
         this.prisma.fiscalRecord.findFirst({
           where: { branchId: scope.branchId, closureId: null },
-          orderBy: { sequence: 'asc' },
+          orderBy: { createdAt: 'asc' },
           select: { createdAt: true },
         }),
         this.prisma.fiscalRecord.count({
@@ -982,6 +1103,32 @@ export class FiscalService implements OnModuleInit {
       ]);
 
     const transmission = await this.transmission.overview(scope.companyId, scope.branchId);
+    const registers = await this.registers.list(scope.companyId, scope.branchId);
+    const unclosedByRegister = await this.prisma.fiscalRecord.groupBy({
+      by: ['registerId'],
+      where: { branchId: scope.branchId, closureId: null },
+      _min: { createdAt: true },
+    });
+    const oldestByRegister = new Map(unclosedByRegister.map((row) => [row.registerId, row._min.createdAt]));
+    const lastClosures = await this.prisma.fiscalClosure.groupBy({
+      by: ['registerId'],
+      where: { branchId: scope.branchId },
+      _max: { number: true, businessDate: true },
+    });
+    const closureByRegister = new Map(lastClosures.map((row) => [row.registerId, row._max]));
+    const sequenceByRegister = new Map(sequences.map((row) => [row.registerId, row]));
+    const registerRows = registers.map((register) => ({
+      id: register.id,
+      code: register.code,
+      name: register.name,
+      fiscalModuleId: register.fiscalModuleId,
+      lastSequence: sequenceByRegister.get(register.id)?.lastSequence ?? 0,
+      grandTotalMillimes: (sequenceByRegister.get(register.id)?.grandTotalMillimes ?? 0n).toString(),
+      lastClosureNumber: closureByRegister.get(register.id)?.number ?? null,
+      lastClosureDate: closureByRegister.get(register.id)?.businessDate ?? null,
+      oldestUnclosedAt: oldestByRegister.get(register.id)?.toISOString() ?? null,
+    }));
+    const missingModule = registers.filter((register) => !(register.fiscalModuleId ?? branch.fiscalModuleId));
     const checks = [
       {
         code: 'company_legal_name',
@@ -993,10 +1140,17 @@ export class FiscalService implements OnModuleInit {
       { code: 'branch_address', ok: Boolean(branch.address ?? branch.company.address), label: 'Adresse de l’établissement' },
       {
         code: 'fiscal_module',
-        ok: Boolean(branch.fiscalModuleId),
-        label: 'Identifiant du module de données fiscales (homologation NACEF)',
+        ok: registers.length > 0 && missingModule.length === 0,
+        label:
+          missingModule.length === 0
+            ? 'Module de données fiscales (homologation NACEF) renseigné pour chaque caisse'
+            : `Module de données fiscales manquant : ${missingModule.map((register) => register.name).join(', ')}`,
       },
-      { code: 'cash_register_id', ok: Boolean(branch.cashRegisterId), label: 'Identifiant de la caisse' },
+      {
+        code: 'cash_register_id',
+        ok: registers.length > 0 && registers.every((register) => register.code && register.code !== 'CAISSE-1'),
+        label: 'Numéro de série de chaque caisse renseigné',
+      },
       {
         code: 'transmission',
         ok: this.transmission.isConfigured(),
@@ -1010,7 +1164,7 @@ export class FiscalService implements OnModuleInit {
       {
         code: 'daily_closure',
         ok: !oldestUnclosed || Date.now() - oldestUnclosed.createdAt.getTime() < 36 * 3600 * 1000,
-        label: 'Clôture quotidienne (rapport Z) à jour',
+        label: 'Clôture quotidienne (rapport Z) à jour sur chaque caisse',
       },
       { code: 'vat_rates', ok: productsWithoutRate === 0, label: 'Taux de TVA valides sur tous les produits' },
       { code: 'no_alarm', ok: alarms === 0, label: 'Aucune alarme d’intégrité sur 30 jours' },
@@ -1018,8 +1172,9 @@ export class FiscalService implements OnModuleInit {
     return {
       compliant: checks.every((check) => check.ok),
       checks,
-      lastSequence: sequence?.lastSequence ?? 0,
-      grandTotalMillimes: (sequence?.grandTotalMillimes ?? 0n).toString(),
+      lastSequence: registers.length === 1 ? (sequences[0]?.lastSequence ?? 0) : null,
+      grandTotalMillimes: sequences.reduce((sum, row) => sum + row.grandTotalMillimes, 0n).toString(),
+      registers: registerRows,
       lastClosure: lastClosure
         ? { number: lastClosure.number, businessDate: lastClosure.businessDate, createdAt: lastClosure.createdAt.toISOString() }
         : null,

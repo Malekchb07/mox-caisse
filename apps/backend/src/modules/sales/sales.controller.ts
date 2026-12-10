@@ -18,6 +18,8 @@ import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { CreateSaleDto, RefundSaleDto, SaleQueryDto, UpdateSaleDto } from './sales.dto';
 import { SalesService } from './sales.service';
+import { CashRegistersService } from '../fiscal/cash-registers.service';
+import { RequestedRegister } from '../fiscal/register.decorator';
 
 type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: string } };
 
@@ -25,7 +27,10 @@ type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: s
 @Controller('sales')
 @UseGuards(RolesGuard)
 export class SalesController {
-  constructor(private readonly salesService: SalesService) {}
+  constructor(
+    private readonly salesService: SalesService,
+    private readonly registers: CashRegistersService,
+  ) {}
 
   @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get()
@@ -51,9 +56,11 @@ export class SalesController {
   async create(
     @Body() payload: CreateSaleDto,
     @Req() request: AuthenticatedRequest,
+    @RequestedRegister() headerRegister: string | null,
   ): Promise<SaleEvent> {
+    const register = await this.registers.resolve(request.user, payload.registerId ?? headerRegister);
     return this.salesService.create(
-      payload,
+      { ...payload, registerId: register.id },
       {
         companyId: request.user.companyId,
         branchId: request.user.branchId,
@@ -68,9 +75,11 @@ export class SalesController {
   async confirmOfflineSale(
     @Body() payload: CreateSaleDto,
     @Req() request: AuthenticatedRequest,
+    @RequestedRegister() headerRegister: string | null,
   ): Promise<SaleEvent> {
+    const register = await this.registers.resolve(request.user, payload.registerId ?? headerRegister);
     return this.salesService.create(
-      payload,
+      { ...payload, registerId: register.id },
       {
         companyId: request.user.companyId,
         branchId: request.user.branchId,
@@ -102,24 +111,34 @@ export class SalesController {
     @Param('id') id: string,
     @Body() input: RefundSaleDto,
     @Req() request: AuthenticatedRequest,
+    @RequestedRegister() registerId: string | null,
   ): Promise<SaleEvent> {
+    // Le remboursement est journalisé sur la caisse qui le fait, et l'argent sort de son tiroir.
+    const register = await this.registers.resolve(request.user, registerId);
     return this.salesService.refund(
       id,
       request.user.companyId,
       request.user.branchId,
       request.user.id,
       input.reason,
+      register.id,
     );
   }
 
   @Roles('owner')
   @Delete(':id')
-  async remove(@Param('id') id: string, @Req() request: AuthenticatedRequest): Promise<boolean> {
+  async remove(
+    @Param('id') id: string,
+    @Req() request: AuthenticatedRequest,
+    @RequestedRegister() registerId: string | null,
+  ): Promise<boolean> {
+    const register = await this.registers.resolve(request.user, registerId);
     return this.salesService.remove(
       id,
       request.user.companyId,
       request.user.branchId,
       request.user.id,
+      register.id,
     );
   }
 }

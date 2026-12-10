@@ -1161,3 +1161,28 @@ tbody tr:last-child td {
   .ticket-page { padding: 0; background: #fff; min-height: 0; }
   .thermal-ticket { box-shadow: none; padding: 0 2mm; }
 }
+
+/* Caisse de ce poste (plusieurs caisses dans l'établissement) */
+.register-picker {
+  display: grid;
+  gap: 6px;
+  margin: -14px 0 22px;
+  font-size: 12px;
+  color: #667085;
+}
+
+.register-picker select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #d0d5dd;
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+  color: #101828;
+}
+
+.register-picker-missing select {
+  border-color: #f79009;
+  background: #fffaeb;
+}

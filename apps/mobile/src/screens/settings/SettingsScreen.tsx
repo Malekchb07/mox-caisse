@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -15,20 +15,45 @@ import { Badge, Chip, Line } from '../../components/ui';
 import { DiscoveredPrinter, scanPrinters, printBytes } from '../../printing/bluetoothPrinter';
 import { buildTestTicket } from '../../printing/escpos';
 import { useSettingsStore } from '../../state/settingsStore';
+import { type CashRegisterInfo, getCashRegisters } from '../../../lib/api';
 import { useAuth, useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
 
 export default function SettingsScreen() {
   const workspace = useWorkspace();
-  const { logout } = useAuth();
+  const { logout, token } = useAuth();
   const { sales, syncPendingSales, approvePriceConflict } = useData();
 
   const printer = useSettingsStore((state) => state.printer);
   const paperWidth = useSettingsStore((state) => state.paperWidth);
   const autoPrint = useSettingsStore((state) => state.autoPrint);
   const trainingMode = useSettingsStore((state) => state.trainingMode);
-  const { setPrinter, setPaperWidth, setAutoPrint, setTrainingMode } = useSettingsStore.getState();
+  const register = useSettingsStore((state) => state.register);
+  const { setPrinter, setPaperWidth, setAutoPrint, setTrainingMode, setRegister } =
+    useSettingsStore.getState();
+  const [registers, setRegisters] = useState<CashRegisterInfo[] | null>(null);
+  const [registerError, setRegisterError] = useState('');
+  const branchId = workspace.branch.id;
+  const currentRegister = register && register.branchId === branchId ? register : null;
+
+  const loadRegisters = useCallback(async () => {
+    if (!token) return;
+    try {
+      setRegisterError('');
+      const rows = (await getCashRegisters(token)).filter((row) => row.isActive);
+      setRegisters(rows);
+      // Caisse désactivée ou supprimée entre-temps : on oublie le choix.
+      if (currentRegister && !rows.some((row) => row.id === currentRegister.id)) setRegister(null);
+    } catch (error) {
+      setRegisterError(error instanceof Error ? error.message : 'Caisses indisponibles.');
+    }
+  }, [token, currentRegister, setRegister]);
+
+  useEffect(() => {
+    void loadRegisters();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
   const [scanning, setScanning] = useState(false);
   const [discovered, setDiscovered] = useState<DiscoveredPrinter[]>([]);
   const [printing, setPrinting] = useState(false);
@@ -259,6 +284,43 @@ export default function SettingsScreen() {
             <TouchableOpacity style={{ marginTop: 10 }} onPress={() => setPrinter(null)}>
               <Text style={{ color: colors.danger, textAlign: 'center' }}>Oublier cette imprimante</Text>
             </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <View style={[s.card, { marginTop: 16 }]}>
+          <Text style={s.sectionTitle}>Caisse de ce téléphone</Text>
+          <Text style={{ color: colors.textSecondary, marginBottom: 12 }}>
+            Chaque caisse a son journal, sa numérotation, son tiroir et sa clôture Z.
+          </Text>
+          {registers === null ? (
+            registerError ? (
+              <Text style={{ color: colors.danger }}>{registerError}</Text>
+            ) : (
+              <ActivityIndicator />
+            )
+          ) : registers.length <= 1 ? (
+            <Text style={{ color: colors.textPrimary }}>
+              {registers[0] ? `${registers[0].name} · ${registers[0].code}` : 'Caisse principale'} (seule
+              caisse de l’établissement)
+            </Text>
+          ) : (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {registers.map((row) => (
+                <Chip
+                  key={row.id}
+                  label={`${row.name} · ${row.code}`}
+                  active={currentRegister?.id === row.id}
+                  onPress={() =>
+                    setRegister({ id: row.id, name: row.name, code: row.code, branchId })
+                  }
+                />
+              ))}
+            </View>
+          )}
+          {registers && registers.length > 1 && !currentRegister ? (
+            <Text style={{ color: colors.danger, marginTop: 8 }}>
+              Choisissez la caisse de ce téléphone avant d’encaisser.
+            </Text>
           ) : null}
         </View>
 

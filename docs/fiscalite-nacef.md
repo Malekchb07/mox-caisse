@@ -51,18 +51,28 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 
 ## Rapports X, Z et tiroir-caisse
 
-- **Journal** : un seul journal numéroté par établissement (une caisse = un établissement aujourd'hui, `cashRegisterId`).
+- **Journal** : un journal numéroté par caisse (voir « Plusieurs caisses » ci-dessous).
 - **Rapports X et Z** : totaux, TVA par taux, ventilation par mode de paiement (ventes, remboursements, net) et par utilisateur (ventes, remboursements, net par mode de paiement, copies, tickets de formation). La somme des utilisateurs est égale au net du rapport. Le remboursement est attribué à l'utilisateur qui l'a fait. La ventilation est figée et chaînée dans la clôture Z.
 - **Session de caisse** (tiroir) : fond initial, encaissements par mode de paiement, entrées et sorties, remboursements en espèces. Espèces attendues = fond + espèces encaissées − remboursements en espèces de la session + entrées − sorties. Un remboursement en espèces est toujours déduit de la session ouverte au moment du remboursement.
+
+## Plusieurs caisses dans un établissement
+
+Chaque caisse (`CashRegister`) a son numéro de série, son identifiant de module fiscal, sa numérotation de tickets (00000001…), sa chaîne d'empreintes, son grand total, sa clôture Z (n° 1, 2…), son tiroir et sa file de transmission. La caisse figure sur le ticket (« Caisse terrasse · SN-0002 ») et dans le QR code (`CR=`).
+
+- **Gestion** : le propriétaire ajoute, renomme ou désactive une caisse dans *Conformité fiscale → Caisses de l'établissement* (`GET/POST /fiscal/registers`, `PATCH /fiscal/registers/:id`). Chaque changement est tracé dans le journal d'audit. Une caisse ne peut être désactivée qu'avec son tiroir fermé et sa journée clôturée (Z). Le numéro de série est unique dans l'établissement.
+- **Poste** : chaque PC ou téléphone choisit sa caisse (menu de gauche du back-office, *Réglages → Caisse de ce téléphone* sur mobile). Le choix reste mémorisé sur l'appareil et part avec chaque opération (en-tête `X-Cash-Register-Id`). Avec une seule caisse active, rien n'est à choisir. Avec plusieurs, une opération sans caisse est refusée (`REGISTER_REQUIRED`). Une vente mobile hors ligne garde la caisse du moment de la vente, et une vente encore sans caisse attend en file qu'une caisse soit choisie.
+- **Règles** : un remboursement est numéroté sur la caisse qui le fait et sort de son tiroir. Une copie est numérotée sur la caisse de l'original.
+- **Rapports** : le rapport X de l'établissement détaille chaque caisse ; `?registerId=` le limite à une caisse. La clôture Z se fait caisse par caisse (`POST /fiscal/closures?registerId=`). La vérification d'intégrité contrôle chaque chaîne séparément.
+- **Mise à jour d'une base existante** : lancer `npm run db:migrate:registers -w @caisse/backend`, puis `npx prisma db push`. Le script crée la caisse principale de chaque établissement avec le même identifiant que l'établissement, rattache l'ancien journal à cette caisse sans le modifier, et trace la migration dans le journal d'audit. Il peut être relancé sans risque.
 
 ## Transmission : fonctionnement
 
 Le protocole officiel n’est pas public (cahier des charges réservé aux fournisseurs accrédités). Tout ce qui ne dépend pas du protocole est en place dans `fiscal-transmission.service.ts` :
 
-- **Ordre** : par établissement, tickets dans l’ordre de numérotation, puis clôtures Z, une clôture ne partant qu’après tous ses tickets. Au premier échec, l’établissement s’arrête pour ne jamais créer de trou côté plateforme.
+- **Ordre** : par caisse, tickets dans l’ordre de numérotation, puis clôtures Z, une clôture ne partant qu’après tous ses tickets. Au premier échec, la file de la caisse s’arrête pour ne jamais créer de trou côté plateforme.
 - **Panne ou refus** : une erreur réseau ou 5xx est une panne (nouvel essai automatique). Une réponse 400, 401, 403, 404, 413 ou 422 est un refus : le document passe en `rejected`, une alarme est créée et la file de l’établissement est bloquée. Après correction, le propriétaire la remet en file (`POST /fiscal/transmissions/requeue`) ; les données fiscales ne sont jamais modifiées.
 - **Doublons** : chaque envoi porte l’en-tête `Idempotency-Key` (empreinte du document). Si la réponse se perd, le renvoi n’est pas compté deux fois.
-- **Plusieurs serveurs** : un bail par établissement (`FiscalTransmissionState`) garantit qu’une seule instance transmet à la fois.
+- **Plusieurs serveurs** : un bail par caisse (`FiscalTransmissionState`) garantit qu’une seule instance transmet à la fois.
 - **Contenu** : chaque ticket part avec son `payload` signé, `previousHash` et `hash`, de sorte que la plateforme peut recalculer l’empreinte et vérifier la chaîne.
 
 Routes : `GET /fiscal/transmissions` (état), `POST /fiscal/transmissions/process` (gérant, son établissement seulement), `POST /fiscal/transmissions/requeue` (propriétaire).

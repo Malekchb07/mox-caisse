@@ -12,7 +12,7 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type { SessionWorkspace } from '@caisse/types';
 
-import { ApiRequestError, loginToBackend, refreshSession } from '../../lib/api';
+import { ApiRequestError, loginToBackend, refreshSession, setApiSessionBranch } from '../../lib/api';
 
 type AuthContextValue = {
   loggedIn: boolean;
@@ -68,6 +68,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspace, setWorkspace] = useState<SessionWorkspace | null>(null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [restoring, setRestoring] = useState(true);
+  // La caisse mémorisée sur le téléphone n'est utilisée que pour son établissement.
+  setApiSessionBranch(workspace?.branch.id ?? null);
   const refreshTokenRef = useRef<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshingRef = useRef(false);

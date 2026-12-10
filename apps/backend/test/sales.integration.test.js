@@ -249,6 +249,8 @@ test(
       await prisma.sale.deleteMany({ where: { id: { in: [saleId, secondSaleId] } } });
       await prisma.product.deleteMany({ where: { companyId } });
       await prisma.user.deleteMany({ where: { id: userId } });
+      await prisma.cashRegisterSession.deleteMany({ where: { id: branchId } }).catch(() => undefined);
+      await prisma.cashRegister.deleteMany({ where: { id: branchId } });
       await prisma.branch.deleteMany({ where: { id: branchId } });
       await prisma.company.deleteMany({ where: { id: companyId } });
       await prisma.$disconnect();

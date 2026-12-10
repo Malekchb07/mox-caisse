@@ -2,11 +2,13 @@ import { BUSINESS_TYPE_LABELS, STAFF_ROLE_LABELS } from '@caisse/types';
 import { NavLink } from 'react-router-dom';
 
 import { useAuth, useWorkspace } from '../auth/AuthContext';
+import { useRegisters } from '../auth/RegisterContext';
 
 export function BackofficeLayout({ children }: { children: React.ReactNode }) {
   const workspace = useWorkspace();
   const { logout } = useAuth();
   const roleLabel = workspace.user.roles.map((role) => STAFF_ROLE_LABELS[role]).join(', ');
+  const { activeRegisters, current, choose } = useRegisters();
 
   return (
     <div className="backoffice-shell">
@@ -24,6 +26,19 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
             <small>{workspace.branch.name}</small>
           </span>
         </div>
+        {activeRegisters.length > 1 ? (
+          <label className={`register-picker${current ? '' : ' register-picker-missing'}`}>
+            <span>Caisse de ce poste</span>
+            <select value={current?.id ?? ''} onChange={(event) => choose(event.target.value)}>
+              {current ? null : <option value="">— Choisir —</option>}
+              {activeRegisters.map((register) => (
+                <option key={register.id} value={register.id}>
+                  {register.name} · {register.code}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <p className="nav-caption">ESPACE DE GESTION</p>
         <nav className="side-nav" aria-label="Navigation principale">
           <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')}>

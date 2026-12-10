@@ -9,6 +9,7 @@ import {
 } from './cash-register.dto';
 
 const sessionInclude = {
+  register: { select: { id: true, code: true, name: true } },
   movements: { orderBy: { createdAt: 'asc' as const } },
   openedBy: { select: { id: true, firstName: true, lastName: true, email: true } },
 };
@@ -22,9 +23,9 @@ type Scope = { companyId: string; branchId: string; userId: string };
 export class CashRegisterService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async current(companyId: string, branchId: string) {
+  async current(companyId: string, branchId: string, registerId: string) {
     const session = await this.prisma.cashRegisterSession.findFirst({
-      where: { companyId, branchId, status: 'open' },
+      where: { companyId, branchId, registerId, status: 'open' },
       include: sessionInclude,
       orderBy: { openedAt: 'desc' },
     });
@@ -32,9 +33,9 @@ export class CashRegisterService {
     return this.toEvent(session, await this.expectedCash(session), await this.summary(session.id));
   }
 
-  async history(companyId: string, branchId: string) {
+  async history(companyId: string, branchId: string, registerId: string | null) {
     const sessions = await this.prisma.cashRegisterSession.findMany({
-      where: { companyId, branchId },
+      where: { companyId, branchId, ...(registerId ? { registerId } : {}) },
       include: sessionInclude,
       orderBy: { openedAt: 'desc' },
       take: 50,
@@ -50,23 +51,25 @@ export class CashRegisterService {
     );
   }
 
-  async open(scope: Scope, input: OpenCashSessionDto) {
+  /** Ouvre le tiroir d'une caisse : une seule session ouverte par caisse. */
+  async open(scope: Scope, registerId: string, input: OpenCashSessionDto) {
     return this.prisma.$transaction(async (tx) => {
       const branch = await tx.branch.findFirst({
         where: { id: scope.branchId, companyId: scope.companyId },
         select: { id: true },
       });
       if (!branch) throw new NotFoundException('Établissement introuvable.');
-      await tx.$queryRaw`SELECT "id" FROM "Branch" WHERE "id" = ${scope.branchId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "CashRegister" WHERE "id" = ${registerId} FOR UPDATE`;
       const existing = await tx.cashRegisterSession.findFirst({
-        where: { companyId: scope.companyId, branchId: scope.branchId, status: 'open' },
+        where: { companyId: scope.companyId, branchId: scope.branchId, registerId, status: 'open' },
         select: { id: true },
       });
-      if (existing) throw new ConflictException('Une session de caisse est déjà ouverte.');
+      if (existing) throw new ConflictException('Le tiroir de cette caisse est déjà ouvert.');
       const session = await tx.cashRegisterSession.create({
         data: {
           companyId: scope.companyId,
           branchId: scope.branchId,
+          registerId,
           openedById: scope.userId,
           openingFloat: input.openingFloat,
         },
@@ -198,6 +201,7 @@ export class CashRegisterService {
     summary?: Awaited<ReturnType<CashRegisterService['summary']>>,
   ) {
     return {
+      register: session.register,
       summary: summary ?? null,
       id: session.id,
       status: session.status,

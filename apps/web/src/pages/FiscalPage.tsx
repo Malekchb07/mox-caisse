@@ -2,6 +2,7 @@ import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
+import { useRegisters } from '../auth/RegisterContext';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
 import {
   AdminBranch,
@@ -22,6 +23,8 @@ import {
   getFiscalStatus,
   getFiscalXReport,
   getFiscalTransmissions,
+  createCashRegister,
+  updateCashRegister,
   processFiscalTransmissions,
   requeueFiscalTransmissions,
   type FiscalTransmissionOverview,
@@ -204,6 +207,9 @@ export function FiscalPage() {
   const roles = workspace.user.roles;
   const isOwner = roles.includes('owner');
   const canClose = roles.includes('owner') || roles.includes('manager');
+  const { registers, reload: reloadRegisters } = useRegisters();
+  const registerNames = new Map(registers.map((register) => [register.id, register.name]));
+  const multiRegister = registers.filter((register) => register.isActive).length > 1;
 
   const [status, setStatus] = useState<FiscalComplianceStatus | null>(null);
   const [xReport, setXReport] = useState<FiscalXReport | null>(null);
@@ -271,19 +277,58 @@ export function FiscalPage() {
     }
   };
 
-  const closeDay = () => {
+  const closeDay = (registerId: string, registerName: string) => {
     if (
       !window.confirm(
-        'Clôturer la journée ? Le rapport Z est définitif et ne pourra plus être modifié.',
+        `Clôturer la journée de la caisse « ${registerName} » ? Le rapport Z est définitif et ne pourra plus être modifié.`,
       )
     ) {
       return;
     }
     void run(async () => {
-      const closure = await closeFiscalDay(token);
-      return `Clôture n° ${closure.number} du ${closure.businessDate} enregistrée.`;
+      const closure = await closeFiscalDay(token, registerId);
+      return `${registerName} : clôture n° ${closure.number} du ${closure.businessDate} enregistrée.`;
     });
   };
+
+  const addRegister = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const text = (name: string) => String(data.get(name) ?? '').trim();
+    void run(async () => {
+      const created = await createCashRegister(token, {
+        name: text('name'),
+        code: text('code'),
+        fiscalModuleId: text('fiscalModuleId') || null,
+      });
+      form.reset();
+      await reloadRegisters();
+      return `Caisse « ${created.name} » ajoutée. Elle démarre son propre journal à 00000001.`;
+    });
+  };
+
+  const saveRegister = (event: FormEvent<HTMLFormElement>, id: string) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const text = (name: string) => String(data.get(name) ?? '').trim();
+    void run(async () => {
+      await updateCashRegister(token, id, {
+        name: text('name'),
+        code: text('code'),
+        fiscalModuleId: text('fiscalModuleId') || null,
+      });
+      await reloadRegisters();
+      return 'Caisse enregistrée. La modification est tracée dans le journal d’audit.';
+    });
+  };
+
+  const toggleRegister = (id: string, isActive: boolean) =>
+    void run(async () => {
+      const updated = await updateCashRegister(token, id, { isActive });
+      await reloadRegisters();
+      return isActive ? `Caisse « ${updated.name} » réactivée.` : `Caisse « ${updated.name} » désactivée.`;
+    });
 
   const verify = () =>
     void run(async () => {
@@ -309,8 +354,6 @@ export function FiscalPage() {
       });
       await updateBranchFiscalDevice(token, branch.id, {
         address: text('branchAddress'),
-        fiscalModuleId: text('fiscalModuleId'),
-        cashRegisterId: text('cashRegisterId'),
         receiptPrinterHost: text('receiptPrinterHost'),
       });
       return 'Identité fiscale enregistrée. Chaque modification est tracée dans le journal d’audit.';
@@ -353,8 +396,12 @@ export function FiscalPage() {
             </small>
           </article>
           <article className="metric-card">
-            <span>Dernier ticket</span>
-            <strong>{String(status.lastSequence).padStart(8, '0')}</strong>
+            <span>{status.lastSequence === null ? 'Caisses' : 'Dernier ticket'}</span>
+            <strong>
+              {status.lastSequence === null
+                ? `${status.registers.length} caisses`
+                : String(status.lastSequence).padStart(8, '0')}
+            </strong>
             <small>Grand total {formatMillimes(status.grandTotalMillimes)}</small>
           </article>
           <article className="metric-card">
@@ -469,10 +516,49 @@ export function FiscalPage() {
               </small>
             </article>
           </div>
+          {transmissions.registers.length > 1 ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Caisse</th>
+                    <th>Transmis</th>
+                    <th>En attente</th>
+                    <th>Dernier envoi réussi</th>
+                    <th>Jours de panne</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {transmissions.registers.map((entry) => (
+                    <tr key={entry.registerId}>
+                      <td>
+                        <strong>{entry.name}</strong> <span className="cell-muted">{entry.code}</span>
+                      </td>
+                      <td>{entry.records.transmitted ?? 0}</td>
+                      <td>
+                        {(entry.records.pending ?? 0) +
+                          (entry.records.failed ?? 0) +
+                          (entry.records.not_configured ?? 0) +
+                          (entry.records.rejected ?? 0)}
+                      </td>
+                      <td className="cell-muted">
+                        {entry.lastSuccessAt ? formatDateTime(entry.lastSuccessAt) : '—'}
+                      </td>
+                      <td>
+                        {entry.outageDaysThisYear} / {transmissions.maxOutageDaysPerYear}
+                        {entry.outageStartedAt ? ' · panne en cours' : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           {transmissions.rejected.length > 0 ? (
             <div className="notice error-notice">
               {transmissions.rejected.length} ticket(s) refusé(s) par la plateforme — la file est
-              bloquée pour garder l’ordre. Premier refus : n° {transmissions.rejected[0].ticketNumber} (
+              bloquée pour garder l’ordre. Premier refus : {transmissions.rejected[0].registerName ?? ''} n°{' '}
+              {transmissions.rejected[0].ticketNumber} (
               {transmissions.rejected[0].transmissionError ?? 'sans détail'}).
             </div>
           ) : null}
@@ -513,12 +599,66 @@ export function FiscalPage() {
                   : ''}
               </p>
             </div>
-            {canClose ? (
-              <button type="button" className="primary-button" onClick={closeDay} disabled={busy}>
+            {canClose && xReport.registerBreakdown.length === 1 ? (
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() =>
+                  closeDay(xReport.registerBreakdown[0].registerId, xReport.registerBreakdown[0].name)
+                }
+                disabled={busy}
+              >
                 Clôturer la journée (Z)
               </button>
             ) : null}
           </div>
+          {xReport.registerBreakdown.length > 1 ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Caisse</th>
+                    <th>Tickets non clôturés</th>
+                    <th>N° de … à …</th>
+                    <th>Net TTC</th>
+                    <th>Depuis</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {xReport.registerBreakdown.map((entry) => (
+                    <tr key={entry.registerId}>
+                      <td>
+                        <strong>{entry.name}</strong> <span className="cell-muted">{entry.code}</span>
+                      </td>
+                      <td>{entry.recordCount}</td>
+                      <td className="mono">
+                        {entry.firstSequence === null
+                          ? '—'
+                          : `${String(entry.firstSequence).padStart(8, '0')} → ${String(entry.lastSequence).padStart(8, '0')}`}
+                      </td>
+                      <td className="price-cell">{formatMillimes(entry.netTtcMillimes)}</td>
+                      <td className="cell-muted">
+                        {entry.oldestUnclosedAt ? formatDateTime(entry.oldestUnclosedAt) : '—'}
+                      </td>
+                      <td>
+                        {canClose ? (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            onClick={() => closeDay(entry.registerId, entry.name)}
+                            disabled={busy}
+                          >
+                            Clôture Z
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
           <div className="metric-row">
             <article className="metric-card">
               <span>Ventes</span>
@@ -567,6 +707,7 @@ export function FiscalPage() {
           <table>
             <thead>
               <tr>
+                {multiRegister ? <th>Caisse</th> : null}
                 <th>N°</th>
                 <th>Journée</th>
                 <th>Tickets</th>
@@ -580,6 +721,7 @@ export function FiscalPage() {
               {closures.map((closure) => (
                 <Fragment key={closure.id}>
                   <tr>
+                    {multiRegister ? <td>{registerNames.get(closure.registerId) ?? '—'}</td> : null}
                     <td>
                       <button
                         type="button"
@@ -644,6 +786,7 @@ export function FiscalPage() {
           <table>
             <thead>
               <tr>
+                {multiRegister ? <th>Caisse</th> : null}
                 <th>Ticket</th>
                 <th>Opération</th>
                 <th>Date</th>
@@ -656,6 +799,7 @@ export function FiscalPage() {
             <tbody>
               {records.map((record) => (
                 <tr key={record.id}>
+                  {multiRegister ? <td>{registerNames.get(record.registerId) ?? '—'}</td> : null}
                   <td className="mono">{record.ticketNumber}</td>
                   <td>
                     {OPERATION_LABELS[record.operationType] ?? record.operationType}
@@ -786,14 +930,6 @@ export function FiscalPage() {
                 Adresse de l’établissement ({branch.name})
                 <input name="branchAddress" defaultValue={branch.address ?? ''} maxLength={300} />
               </label>
-              <label>
-                Identifiant du module fiscal (NACEF)
-                <input name="fiscalModuleId" defaultValue={branch.fiscalModuleId ?? ''} />
-              </label>
-              <label>
-                Identifiant de la caisse
-                <input name="cashRegisterId" defaultValue={branch.cashRegisterId ?? ''} />
-              </label>
               <label className="form-wide">
                 Imprimante réseau (ESC/POS)
                 <input
@@ -813,6 +949,101 @@ export function FiscalPage() {
           </form>
         </section>
       ) : null}
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Caisses de l’établissement</h2>
+            <p className="muted">
+              Chaque caisse a son numéro de série, son module fiscal, sa numérotation de tickets, sa
+              clôture Z et son tiroir. Chaque poste choisit sa caisse dans le menu de gauche.
+              {isOwner ? '' : ' Seul le propriétaire peut les modifier.'}
+            </p>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Nom</th>
+                <th>N° de série</th>
+                <th>Module fiscal (NACEF)</th>
+                <th>Dernier ticket</th>
+                <th>État</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {registers.map((register) => {
+                const info = status?.registers.find((row) => row.id === register.id);
+                const formId = `register-${register.id}`;
+                return (
+                  <tr key={register.id}>
+                    <td>
+                      <input form={formId} name="name" defaultValue={register.name} disabled={!isOwner || busy} maxLength={80} />
+                    </td>
+                    <td>
+                      <input form={formId} name="code" defaultValue={register.code} disabled={!isOwner || busy} maxLength={64} />
+                    </td>
+                    <td>
+                      <input
+                        form={formId}
+                        name="fiscalModuleId"
+                        defaultValue={register.fiscalModuleId ?? ''}
+                        disabled={!isOwner || busy}
+                        maxLength={64}
+                        placeholder="Attribué à l’homologation"
+                      />
+                    </td>
+                    <td className="mono">
+                      {info ? String(info.lastSequence).padStart(8, '0') : '—'}
+                    </td>
+                    <td>{register.isActive ? 'Active' : 'Désactivée'}</td>
+                    <td>
+                      {isOwner ? (
+                        <form id={formId} className="row-actions" onSubmit={(event) => saveRegister(event, register.id)}>
+                          <button type="submit" className="secondary-button" disabled={busy}>
+                            Enregistrer
+                          </button>
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={busy}
+                            onClick={() => toggleRegister(register.id, !register.isActive)}
+                          >
+                            {register.isActive ? 'Désactiver' : 'Réactiver'}
+                          </button>
+                        </form>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {isOwner ? (
+          <form className="form-grid" onSubmit={addRegister}>
+            <label>
+              Nom de la nouvelle caisse
+              <input name="name" required maxLength={80} placeholder="Caisse 2" />
+            </label>
+            <label>
+              N° de série
+              <input name="code" required maxLength={64} placeholder="SN-0002" />
+            </label>
+            <label>
+              Module fiscal (NACEF)
+              <input name="fiscalModuleId" maxLength={64} placeholder="Facultatif avant homologation" />
+            </label>
+            <div className="modal-actions">
+              <button type="submit" className="primary-button" disabled={busy}>
+                Ajouter la caisse
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </section>
     </BackofficeLayout>
   );
 }

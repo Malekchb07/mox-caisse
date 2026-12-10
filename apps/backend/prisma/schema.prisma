@@ -221,6 +221,30 @@ model Branch {
   kitchenTickets     KitchenTicket[]
   cashSessions       CashRegisterSession[]
   purchases          Purchase[]
+  cashRegisters      CashRegister[]
+}
+
+/// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
+/// sa clôture Z, son tiroir et sa file de transmission.
+/// La première caisse d'un établissement a pour identifiant celui de l'établissement.
+model CashRegister {
+  id             String   @id @default(uuid())
+  companyId      String
+  branchId       String
+  branch         Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  /// Numéro de série / identifiant imprimé sur le ticket et dans le QR code.
+  code           String
+  name           String
+  /// Module de données fiscales homologué attaché à cette caisse.
+  fiscalModuleId String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  sessions       CashRegisterSession[]
+
+  @@unique([branchId, code])
+  @@index([companyId, branchId])
 }
 
 model Role {
@@ -432,6 +456,9 @@ model CashRegisterSession {
   company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
   branchId     String
   branch       Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// Caisse (tiroir) de la session : une seule session ouverte par caisse.
+  registerId   String
+  register     CashRegister      @relation(fields: [registerId], references: [id], onDelete: Restrict)
   openedById   String
   openedBy     User              @relation("CashSessionOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
   status       CashSessionStatus @default(open)
@@ -445,6 +472,7 @@ model CashRegisterSession {
   payments     Payment[]
 
   @@index([companyId, branchId, status])
+  @@index([registerId, status])
   @@index([openedAt])
 }
 
@@ -518,20 +546,20 @@ model PurchaseItem {
 }
 
 model Refund {
-  id        String   @id @default(uuid())
-  saleId    String   @unique
-  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
-  companyId String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  branchId  String
-  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  amount    Float
-  reason    String
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  id            String   @id @default(uuid())
+  saleId        String   @unique
+  sale          Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId      String
+  branch        Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  amount        Float
+  reason        String
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   /// Session de caisse d'où l'argent est sorti (remboursement en espèces).
   cashSessionId String?
-  createdAt DateTime @default(now())
+  createdAt     DateTime @default(now())
 
   @@index([companyId, branchId, createdAt])
   @@index([userId])
@@ -585,7 +613,9 @@ enum FiscalTransmissionStatus {
 }
 
 model FiscalSequence {
-  branchId           String   @id
+  /// Un compteur et une chaîne par caisse.
+  registerId         String   @id
+  branchId           String
   companyId          String
   lastSequence       Int      @default(0)
   lastHash           String   @default("0000000000000000000000000000000000000000000000000000000000000000")
@@ -594,12 +624,15 @@ model FiscalSequence {
   /// Grand total perpétuel des ventes (millimes), jamais remis à zéro.
   grandTotalMillimes BigInt   @default(0)
   updatedAt          DateTime @updatedAt
+
+  @@index([branchId])
 }
 
 model FiscalRecord {
   id                   String                   @id @default(uuid())
   companyId            String
   branchId             String
+  registerId           String
   sequence             Int
   ticketNumber         String
   operationType        FiscalOperationType
@@ -632,7 +665,7 @@ model FiscalRecord {
   nextTransmissionAt   DateTime?
   createdAt            DateTime                 @default(now())
 
-  @@unique([branchId, sequence])
+  @@unique([registerId, sequence])
   @@index([companyId, branchId, createdAt])
   @@index([saleId])
   @@index([closureId])
@@ -643,6 +676,7 @@ model FiscalClosure {
   id                   String                   @id @default(uuid())
   companyId            String
   branchId             String
+  registerId           String
   number               Int
   businessDate         String
   firstSequence        Int?
@@ -676,13 +710,14 @@ model FiscalClosure {
   nextTransmissionAt   DateTime?
   createdAt            DateTime                 @default(now())
 
-  @@unique([branchId, number])
+  @@unique([registerId, number])
   @@index([companyId, branchId, createdAt])
 }
 
 /// État de la liaison avec la plateforme fiscale, par établissement.
 model FiscalTransmissionState {
-  branchId            String    @id
+  registerId          String    @id
+  branchId            String
   companyId           String
   /// Bail d'exclusivité : une seule instance du serveur transmet pour l'établissement.
   leaseOwner          String?
@@ -698,18 +733,21 @@ model FiscalTransmissionState {
   updatedAt           DateTime  @updatedAt
 
   @@index([companyId])
+  @@index([branchId])
 }
 
 /// Historique des pannes de transmission (art. 13 : 10 jours de panne par an au plus).
 model FiscalTransmissionOutage {
-  id        String    @id @default(uuid())
-  companyId String
-  branchId  String
-  startedAt DateTime
-  endedAt   DateTime?
-  lastError String?
+  id         String    @id @default(uuid())
+  companyId  String
+  branchId   String
+  registerId String
+  startedAt  DateTime
+  endedAt    DateTime?
+  lastError  String?
 
   @@index([branchId, startedAt])
+  @@index([registerId, startedAt])
 }
 
 enum FiscalAuditSeverity {

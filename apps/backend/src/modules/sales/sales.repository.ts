@@ -30,6 +30,8 @@ export type CreateSaleInput = {
   id: string;
   companyId: string;
   branchId: string;
+  /** Caisse qui encaisse (déjà validée pour l'établissement). */
+  registerId: string;
   customerName: string;
   customerId?: number;
   discount: number;
@@ -109,6 +111,7 @@ export class SalesRepository {
         where: {
           companyId: input.companyId,
           branchId: input.branchId,
+          registerId: input.registerId,
           status: 'open',
         },
         select: { id: true },
@@ -291,7 +294,7 @@ export class SalesRepository {
           },
         });
       }
-      const fiscalTicket = await this.fiscal.recordSale(tx, created, actorUserId);
+      const fiscalTicket = await this.fiscal.recordSale(tx, created, actorUserId, input.registerId);
       if (now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS) {
         await this.fiscal.audit(
           tx,
@@ -460,6 +463,7 @@ export class SalesRepository {
     companyId: string,
     branchId: string,
     actorUserId: string,
+    registerId: string,
   ): Promise<boolean> {
     const sale = await this.prisma.sale.findFirst({
       where: { id, companyId, branchId },
@@ -473,6 +477,7 @@ export class SalesRepository {
         branchId,
         actorUserId,
         'Annulation demandée via la suppression de vente.',
+        registerId,
       );
       return true;
     }
@@ -489,6 +494,7 @@ export class SalesRepository {
     branchId: string,
     actorUserId: string,
     reason: string,
+    registerId: string,
   ): Promise<SaleEvent> {
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -538,7 +544,7 @@ export class SalesRepository {
         const refundSession =
           existing.paymentMethod === 'cash'
             ? await tx.cashRegisterSession.findFirst({
-                where: { companyId, branchId, status: 'open' },
+                where: { companyId, branchId, registerId, status: 'open' },
                 select: { id: true },
               })
             : null;
@@ -565,7 +571,7 @@ export class SalesRepository {
           where: { id: existing.id },
           include: saleInclude,
         });
-        await this.fiscal.recordRefund(tx, updated, refund, actorUserId);
+        await this.fiscal.recordRefund(tx, updated, refund, actorUserId, registerId);
         const event = this.toEvent(updated, await this.fiscalTicketsInTx(tx, updated.id));
         await tx.syncOutbox.create({
           data: {

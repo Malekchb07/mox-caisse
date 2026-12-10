@@ -301,7 +301,7 @@ export class HospitalityService {
     });
   }
 
-  async closeOrder(orderId: string, scope: Scope, input: CloseHospitalityOrderDto) {
+  async closeOrder(orderId: string, scope: Scope, input: CloseHospitalityOrderDto, registerId: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await this.lockOrder(tx, orderId, scope);
       if (order.status === 'closed' && order.saleId) {
@@ -332,6 +332,7 @@ export class HospitalityService {
         where: {
           companyId: scope.companyId,
           branchId: scope.branchId,
+          registerId,
           status: 'open',
         },
         select: { id: true },
@@ -439,7 +440,7 @@ export class HospitalityService {
           ...(cashSession ? { cashSessionId: cashSession.id } : {}),
         },
       });
-      const fiscalTicket = await this.fiscal.recordSale(tx, sale, scope.userId);
+      const fiscalTicket = await this.fiscal.recordSale(tx, sale, scope.userId, registerId);
       const event = this.saleEvent(sale, [fiscalTicket]);
       const paymentEvent: PaymentEvent = {
         id: payment.id,

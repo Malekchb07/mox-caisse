@@ -52,6 +52,8 @@ export type SaleRecord = {
   priceConflict?: boolean;
   /** Tickets fiscaux numérotés émis par le serveur (vente puis remboursement). */
   fiscalTickets?: FiscalTicketRef[];
+  /** Caisse de l'établissement sur laquelle la vente a été encaissée. */
+  registerId?: string;
 };
 
 export type Client = {

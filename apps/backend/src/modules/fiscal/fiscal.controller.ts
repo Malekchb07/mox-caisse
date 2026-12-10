@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -20,7 +21,11 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsBoolean,
+  IsNotEmpty,
   IsOptional,
+  IsString,
+  MaxLength,
   Max,
   Min,
   ValidateNested,
@@ -28,6 +33,8 @@ import {
 
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
+import { CashRegistersService } from './cash-registers.service';
+import { QueryRegister, RequestedRegister } from './register.decorator';
 import { FiscalService } from './fiscal.service';
 
 type AuthenticatedRequest = { user: { companyId: string; branchId: string; id: string } };
@@ -99,6 +106,46 @@ class TrainingTicketDto {
   amountReceived?: number;
 }
 
+class CreateCashRegisterDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  code!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  fiscalModuleId?: string | null;
+}
+
+class UpdateCashRegisterDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  fiscalModuleId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 const SALES_STAFF =['cashier', 'waiter', 'seller', 'manager', 'owner'] as const;
 const SUPERVISORS = ['manager', 'owner', 'accountant'] as const;
 
@@ -107,7 +154,39 @@ const SUPERVISORS = ['manager', 'owner', 'accountant'] as const;
 @Controller('fiscal')
 @UseGuards(RolesGuard)
 export class FiscalController {
-  constructor(private readonly fiscalService: FiscalService) {}
+  constructor(
+    private readonly fiscalService: FiscalService,
+    private readonly registers: CashRegistersService,
+  ) {}
+
+  // ---------------------------------------------------------------------------
+  // Caisses de l'établissement
+  // ---------------------------------------------------------------------------
+
+  /** Caisses actives (choix de la caisse d'un poste) ; toutes pour les responsables. */
+  @Roles(...SALES_STAFF, 'accountant')
+  @Get('registers')
+  listRegisters(@Req() request: AuthenticatedRequest) {
+    const roles = (request.user as { roles?: string[] }).roles ?? [];
+    const supervisor = roles.some((role) => ['manager', 'owner', 'accountant'].includes(role));
+    return this.registers.list(request.user.companyId, request.user.branchId, supervisor);
+  }
+
+  @Roles('owner')
+  @Post('registers')
+  createRegister(@Body() input: CreateCashRegisterDto, @Req() request: AuthenticatedRequest) {
+    return this.registers.create(this.scope(request), input);
+  }
+
+  @Roles('owner')
+  @Patch('registers/:id')
+  updateRegister(
+    @Param('id') id: string,
+    @Body() input: UpdateCashRegisterDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.registers.update(id, this.scope(request), input);
+  }
 
   private scope(request: AuthenticatedRequest) {
     return {
@@ -125,8 +204,13 @@ export class FiscalController {
 
   @Roles(...SUPERVISORS)
   @Get('records')
-  records(@Req() request: AuthenticatedRequest, @Query() query: FiscalRecordQueryDto) {
-    return this.fiscalService.listRecords(this.scope(request), query);
+  async records(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: FiscalRecordQueryDto,
+    @QueryRegister() registerId: string | null,
+  ) {
+    const register = await this.registers.resolveOptional(request.user, registerId);
+    return this.fiscalService.listRecords(this.scope(request), { ...query, registerId: register?.id });
   }
 
   @Roles(...SALES_STAFF, 'accountant')
@@ -159,8 +243,13 @@ export class FiscalController {
   /** Mode formation : ticket journalisé « sans valeur fiscale », sans vente ni stock. */
   @Roles(...SALES_STAFF)
   @Post('training-tickets')
-  training(@Body() input: TrainingTicketDto, @Req() request: AuthenticatedRequest) {
-    return this.fiscalService.recordTraining(this.scope(request), input);
+  async training(
+    @Body() input: TrainingTicketDto,
+    @Req() request: AuthenticatedRequest,
+    @RequestedRegister() registerId: string | null,
+  ) {
+    const register = await this.registers.resolve(request.user, registerId);
+    return this.fiscalService.recordTraining(this.scope(request), register.id, input);
   }
 
   @Roles(...SALES_STAFF)
@@ -177,20 +266,25 @@ export class FiscalController {
 
   @Roles(...SUPERVISORS)
   @Get('reports/x')
-  xReport(@Req() request: AuthenticatedRequest) {
-    return this.fiscalService.xReport(this.scope(request));
+  async xReport(@Req() request: AuthenticatedRequest, @QueryRegister() registerId: string | null) {
+    // Sans caisse précisée : tout l'établissement, avec le détail par caisse.
+    const register = await this.registers.resolveOptional(request.user, registerId);
+    return this.fiscalService.xReport(this.scope(request), register?.id ?? null);
   }
 
+  /** Clôture Z d'une caisse (chaque caisse a sa propre clôture chaînée). */
   @Roles('manager', 'owner')
   @Post('closures')
-  close(@Req() request: AuthenticatedRequest) {
-    return this.fiscalService.closeDay(this.scope(request));
+  async close(@Req() request: AuthenticatedRequest, @RequestedRegister() registerId: string | null) {
+    const register = await this.registers.resolve(request.user, registerId);
+    return this.fiscalService.closeDay(this.scope(request), register.id);
   }
 
   @Roles(...SUPERVISORS)
   @Get('closures')
-  closures(@Req() request: AuthenticatedRequest) {
-    return this.fiscalService.listClosures(this.scope(request));
+  async closures(@Req() request: AuthenticatedRequest, @QueryRegister() registerId: string | null) {
+    const register = await this.registers.resolveOptional(request.user, registerId);
+    return this.fiscalService.listClosures(this.scope(request), register?.id ?? null);
   }
 
   @Roles(...SUPERVISORS)
@@ -201,8 +295,9 @@ export class FiscalController {
 
   @Roles(...SUPERVISORS)
   @Post('verify')
-  verify(@Req() request: AuthenticatedRequest) {
-    return this.fiscalService.verifyChain(this.scope(request));
+  async verify(@Req() request: AuthenticatedRequest, @QueryRegister() registerId: string | null) {
+    const register = await this.registers.resolveOptional(request.user, registerId);
+    return this.fiscalService.verifyChain(this.scope(request), register?.id ?? null);
   }
 
   @Roles(...SUPERVISORS)

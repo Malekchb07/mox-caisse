@@ -204,6 +204,8 @@ test(
       await purgeFiscal(prisma, [companyId]);
       await prisma.product.deleteMany({ where: { companyId } });
       await prisma.user.deleteMany({ where: { companyId } });
+      await prisma.cashRegisterSession.deleteMany({ where: { companyId } }).catch(() => undefined);
+      await prisma.cashRegister.deleteMany({ where: { companyId } });
       await prisma.branch.deleteMany({ where: { companyId } });
       await prisma.company.deleteMany({ where: { id: companyId } });
       await prisma.$disconnect();

@@ -59,6 +59,7 @@ export async function syncSale(
         sale.paymentMethod === 'Cash' ? 'cash' : sale.paymentMethod === 'Carte' ? 'card' : 'mobile',
       amountReceived: sale.amountReceived,
       createdAt: sale.date,
+      ...(sale.registerId ? { registerId: sale.registerId } : {}),
       items,
     };
     const saved = ctx.approveSnapshotPrice
@@ -73,8 +74,10 @@ export async function syncSale(
   } catch (error) {
     const priceConflict =
       error instanceof ApiRequestError && error.code === 'SALE_CATALOG_CONFLICT';
+    // Caisse non choisie sur ce téléphone : la vente attend qu'elle le soit.
     const retryable =
       !(error instanceof ApiRequestError) ||
+      error.code === 'REGISTER_REQUIRED' ||
       error.status === 408 ||
       error.status === 429 ||
       error.status === 401 ||
