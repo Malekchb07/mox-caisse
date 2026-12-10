@@ -197,13 +197,30 @@ test(
       const copyOfCopy = await call(`/fiscal/records/${copy.recordId}/copies`, cashier, { method: 'POST' });
       assert.equal(copyOfCopy.status, 400);
 
-      // Rapport X : vente et remboursement s'annulent, la copie est comptée à part.
+      // Mode formation : ticket journalisé et numéroté, sans vente, paiement ni stock.
+      const salesBefore = await prisma.sale.count({ where: { companyId } });
+      const trainingResponse = await call('/fiscal/training-tickets', cashier, {
+        method: 'POST',
+        body: JSON.stringify({ items: [{ productId: coffee.id, quantity: 3 }], paymentMethod: 'cash', amountReceived: 10 }),
+      });
+      assert.equal(trainingResponse.status, 201);
+      const training = await trainingResponse.json();
+      assert.equal(training.operationType, 'training');
+      assert.equal(training.ticketNumber, '00000004');
+      assert.equal(await prisma.sale.count({ where: { companyId } }), salesBefore);
+      const trainingTicket = await (await call(`/fiscal/records/${training.recordId}/ticket`, cashier)).json();
+      assert.ok(trainingTicket.lines.join(' ').includes('SANS VALEUR FISCALE'));
+      assert.equal(trainingTicket.payload.totalTtcMillimes, 7500);
+
+      // Rapport X : vente et remboursement s'annulent, la copie et la formation sont comptées à part.
       const xReport = await (await call('/fiscal/reports/x', owner)).json();
       assert.equal(xReport.saleCount, 1);
       assert.equal(xReport.refundCount, 1);
       assert.equal(xReport.copyCount, 1);
       assert.equal(xReport.netTtcMillimes, 0);
-      assert.equal(xReport.recordCount, 3);
+      assert.equal(xReport.trainingCount, 1);
+      assert.equal(xReport.trainingTtcMillimes, 7500);
+      assert.equal(xReport.recordCount, 4);
 
       // Le caissier ne peut pas clôturer ; le propriétaire clôture une seule fois par jour.
       assert.equal((await call('/fiscal/closures', cashier, { method: 'POST' })).status, 403);
@@ -211,13 +228,14 @@ test(
       assert.equal(closureResponse.status, 201);
       const closure = await closureResponse.json();
       assert.equal(closure.number, 1);
-      assert.equal(closure.recordCount, 3);
+      assert.equal(closure.recordCount, 4);
+      assert.equal(closure.trainingCount, 1);
       assert.equal(closure.salesTtcMillimes, 5570);
       assert.equal(closure.refundsTtcMillimes, 5570);
       assert.equal((await call('/fiscal/closures', owner, { method: 'POST' })).status, 409);
       assert.equal(
         await prisma.fiscalRecord.count({ where: { companyId, closureId: closure.id } }),
-        3,
+        4,
       );
 
       // Inaltérabilité garantie par la base de données.
@@ -244,7 +262,7 @@ test(
 
       const verified = await (await call('/fiscal/verify', owner, { method: 'POST' })).json();
       assert.equal(verified.valid, true);
-      assert.equal(verified.checkedRecords, 3);
+      assert.equal(verified.checkedRecords, 4);
       assert.equal(verified.checkedClosures, 1);
 
       const status = await (await call('/fiscal/status', owner)).json();

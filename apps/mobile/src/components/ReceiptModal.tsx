@@ -1,18 +1,21 @@
 import type { FiscalTicket } from '@caisse/types';
 import { useEffect, useState } from 'react';
 import {
+  Alert,
   Image,
   Modal,
-  SafeAreaView,
   ScrollView,
   Share,
   TouchableOpacity,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getFiscalTicket } from '../../lib/api';
 import { useAuth } from '../context/AuthContext';
+import { printSaleReceipt } from '../printing/printReceipt';
+import { useSettingsStore } from '../state/settingsStore';
 import { buildReceiptText, formatDateTime, formatTND } from '../utils/format';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { SaleRecord } from '../types';
@@ -28,9 +31,12 @@ export default function ReceiptModal({
   onClose: () => void;
 }) {
   const { token } = useAuth();
-  const fiscalRef = sale?.fiscalTickets?.find((ticket) => ticket.operationType === 'sale');
+  const fiscalRef = sale?.fiscalTickets?.find((ticket) => ticket.ticketType === 'normal');
+  const isTraining = fiscalRef?.operationType === 'training';
+  const printer = useSettingsStore((state) => state.printer);
   const [fiscalTicket, setFiscalTicket] = useState<FiscalTicket | null>(null);
   const [fiscalError, setFiscalError] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     setFiscalTicket(null);
@@ -53,6 +59,18 @@ export default function ReceiptModal({
 
   if (!sale) return null;
 
+  const print = async () => {
+    if (!token) return;
+    setPrinting(true);
+    try {
+      await printSaleReceipt(sale, companyName, token, fiscalRef?.recordId);
+    } catch (error) {
+      Alert.alert('Impression', error instanceof Error ? error.message : 'Impression impossible.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   const share = () =>
     Share.share({
       message: fiscalTicket ? fiscalTicket.lines.join('\n') : buildReceiptText(sale, companyName),
@@ -63,14 +81,23 @@ export default function ReceiptModal({
       <SafeAreaView style={s.container}>
         <ScrollView contentContainerStyle={{ padding: 16 }}>
           <View style={s.card}>
-            <Text style={s.eyebrow}>Vente enregistrée</Text>
+            <Text style={s.eyebrow}>
+              {isTraining ? 'Ticket de formation' : 'Vente enregistrée'}
+            </Text>
             <Text style={s.title}>{companyName}</Text>
             <Text style={s.subtitle}>
-              {fiscalRef ? `Ticket fiscal N° ${fiscalRef.ticketNumber}` : `Ticket provisoire #${sale.id}`} ·{' '}
+              {fiscalRef
+                ? `${isTraining ? 'Ticket formation' : 'Ticket fiscal'} N° ${fiscalRef.ticketNumber}`
+                : `Ticket provisoire #${sale.id}`}{' '}
+              ·{' '}
               {formatDateTime(sale.date)}
             </Text>
             <Text style={[s.subtitle, { marginTop: 4 }]}>Client : {sale.customer}</Text>
-            {sale.synced === false || !fiscalRef ? (
+            {isTraining ? (
+              <View style={{ marginTop: 8 }}>
+                <Badge label="SANS VALEUR FISCALE : aucune vente enregistrée" kind="warning" />
+              </View>
+            ) : sale.synced === false || !fiscalRef ? (
               <View style={{ marginTop: 8 }}>
                 <Badge
                   label="Non fiscal : le ticket numéroté sera émis à la synchronisation"
@@ -140,8 +167,21 @@ export default function ReceiptModal({
             </View>
           )}
 
-          <TouchableOpacity style={[s.secondaryButton, { marginTop: 16 }]} onPress={share}>
-            <Text style={s.secondaryButtonText}>Partager / imprimer le ticket</Text>
+          <TouchableOpacity
+            style={[s.secondaryButton, { marginTop: 16 }]}
+            onPress={() => void print()}
+            disabled={printing}
+          >
+            <Text style={s.secondaryButtonText}>
+              {printing
+                ? 'Impression…'
+                : printer
+                  ? `Imprimer sur ${printer.name}`
+                  : 'Imprimer (choisir une imprimante)'}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[s.secondaryButton, { marginTop: 10 }]} onPress={share}>
+            <Text style={s.secondaryButtonText}>Partager le ticket</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[s.primaryButton, { marginTop: 10 }]} onPress={onClose}>
             <Text style={s.primaryButtonText}>Nouvelle vente</Text>

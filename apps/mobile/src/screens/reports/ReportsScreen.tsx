@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { SafeAreaView, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Badge, FilterChips } from '../../components/ui';
 import { useData } from '../../context/DataContext';
@@ -97,7 +98,7 @@ export default function ReportsScreen() {
   );
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
         {salesError ? (
           <Text

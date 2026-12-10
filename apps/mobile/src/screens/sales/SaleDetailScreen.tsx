@@ -1,7 +1,6 @@
 import {
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   Share,
   Text,
@@ -9,12 +8,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { useState } from 'react';
 
 import { Badge, Line } from '../../components/ui';
-import { useWorkspace } from '../../context/AuthContext';
+import { createFiscalCopy } from '../../../lib/api';
+import { useAuth, useWorkspace } from '../../context/AuthContext';
+import { printSaleReceipt } from '../../printing/printReceipt';
+import { useSettingsStore } from '../../state/settingsStore';
 import { useData } from '../../context/DataContext';
 import type { SalesStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
@@ -25,6 +28,8 @@ type Rte = RouteProp<SalesStackParamList, 'SaleDetail'>;
 export default function SaleDetailScreen() {
   const { params } = useRoute<Rte>();
   const workspace = useWorkspace();
+  const { token } = useAuth();
+  const [printing, setPrinting] = useState(false);
   const { sales, refundSale } = useData();
   const [refundModalVisible, setRefundModalVisible] = useState(false);
   const [refundReason, setRefundReason] = useState('');
@@ -61,13 +66,45 @@ export default function SaleDetailScreen() {
 
   const share = () => Share.share({ message: buildReceiptText(sale, workspace.company.name) });
 
+  const original = sale.fiscalTickets?.find(
+    (ticket) => ticket.operationType === 'sale' && ticket.ticketType === 'normal',
+  );
+  const refundTicket = sale.fiscalTickets?.find(
+    (ticket) => ticket.operationType === 'refund' && ticket.ticketType === 'normal',
+  );
+
+  const runPrint = async (kind: 'copy' | 'refund' | 'provisional') => {
+    if (!token) return;
+    if (!useSettingsStore.getState().printer) {
+      // Vérifié avant de créer la copie : une copie fiscale non imprimée resterait au journal.
+      Alert.alert('Impression', 'Aucune imprimante choisie. Réglages → Imprimante Bluetooth.');
+      return;
+    }
+    setPrinting(true);
+    try {
+      let recordId: string | undefined;
+      if (kind === 'copy' && original) {
+        // Art. 7 : un duplicata porte la mention « COPIE » et son propre numéro.
+        recordId = (await createFiscalCopy(original.recordId, token)).recordId;
+      } else if (kind === 'refund' && refundTicket) {
+        recordId = refundTicket.recordId;
+      }
+      await printSaleReceipt(sale, workspace.company.name, token, recordId);
+    } catch (error) {
+      Alert.alert('Impression', error instanceof Error ? error.message : 'Impression impossible.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['left', 'right']} style={s.container}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
         <View style={s.card}>
           <Text style={s.sectionTitle}>{sale.customer}</Text>
           <Text style={{ color: colors.textSecondary }}>
-            Ticket #{sale.id} • {formatDateTime(sale.date)}
+            {original ? `Ticket fiscal N° ${original.ticketNumber}` : `Ticket provisoire #${sale.id}`} •{' '}
+            {formatDateTime(sale.date)}
           </Text>
           <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
             Paiement : {sale.paymentMethod}
@@ -126,8 +163,32 @@ export default function SaleDetailScreen() {
           ) : null}
         </View>
 
-        <TouchableOpacity style={[s.secondaryButton, { marginTop: 16 }]} onPress={share}>
-          <Text style={s.secondaryButtonText}>Partager / imprimer le ticket</Text>
+        <TouchableOpacity
+          style={[s.secondaryButton, { marginTop: 16 }]}
+          disabled={printing}
+          onPress={() => void runPrint(original ? 'copy' : 'provisional')}
+        >
+          <Text style={s.secondaryButtonText}>
+            {printing
+              ? 'Impression…'
+              : original
+                ? 'Imprimer une copie (numérotée)'
+                : 'Imprimer le ticket provisoire'}
+          </Text>
+        </TouchableOpacity>
+        {refundTicket ? (
+          <TouchableOpacity
+            style={[s.secondaryButton, { marginTop: 10 }]}
+            disabled={printing}
+            onPress={() => void runPrint('refund')}
+          >
+            <Text style={s.secondaryButtonText}>
+              Imprimer le ticket de remboursement N° {refundTicket.ticketNumber}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity style={[s.secondaryButton, { marginTop: 10 }]} onPress={share}>
+          <Text style={s.secondaryButtonText}>Partager le ticket</Text>
         </TouchableOpacity>
         {!refunded && !cancelled && sale.syncState === 'synced' ? (
           <TouchableOpacity

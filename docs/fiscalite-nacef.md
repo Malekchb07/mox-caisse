@@ -21,7 +21,7 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 | 3, 8, 11 | Caisse homologuée, fournisseur accrédité, certificat électronique par caisse | **À faire par le fournisseur** : dossier sur homologation.nacef.tn. Le logiciel est prêt à recevoir l’identifiant du module fiscal et de la caisse (`Branch.fiscalModuleId`, `Branch.cashRegisterId`). |
 | 4 | Pas de modification ni d’effacement des opérations ; traces ; alarmes | Journal `FiscalRecord` en ajout seul, chaîné par SHA-256, protégé par des déclencheurs PostgreSQL (`fiscal.immutability.ts`). Les ventes journalisées ne peuvent plus être modifiées ni supprimées. Traces et alarmes : `FiscalAuditEvent` (copies, clôtures, vérifications, changements d’identité ou de module, ventes hors ligne tardives, échecs de transmission). |
 | 4 | Données pré-programmées non modifiables pendant la transaction | Le serveur fige nom, prix TTC et taux de TVA de chaque ligne au moment de la vente ; un écart de catalogue sur une vente hors ligne exige la validation tracée d’un responsable. |
-| 5 | Types d’opérations : achat, remboursement, formation | `FiscalOperationType` : `sale`, `refund`, `training`. Le mode formation est prévu dans le modèle mais pas encore exposé dans l’interface. |
+| 5 | Types d’opérations : achat, remboursement, formation | `FiscalOperationType` : `sale`, `refund`, `training`. Mode formation : `POST /fiscal/training-tickets`, activable dans les réglages mobiles ; ticket numéroté et chaîné, marqué « SANS VALEUR FISCALE », sans vente, paiement ni stock, compté à part dans les rapports X et Z. |
 | 6 | Rapport quotidien de clôture et rapport financier des recettes | Rapport Z (`POST /fiscal/closures`), une fois par jour, chaîné et non modifiable ; rapport X de consultation (`GET /fiscal/reports/x`). Ventilation par taux de TVA et par moyen de paiement, et grand total perpétuel. |
 | 7 | Mentions du ticket | Numéro de ticket, identifiant du module fiscal, date, raison sociale, nom commercial, matricule fiscal, type d’opération, type de ticket (original, copie avec un nouveau numéro, pro-forma), lignes avec quantité et prix HT, total, montant et taux de TVA, mode de paiement, montant payé et rendu, QR code. |
 | 12 | Identifiant par agent | Chaque opération porte l’utilisateur authentifié (`userId`, imprimé comme « Agent »). |
@@ -37,7 +37,7 @@ Une extension à tous les commerces (boutiques, épiceries, pharmacies…) est �
 - **Impression** :
   - navigateur : `/tickets/:id`, en 80 mm ou 58 mm, avec n’importe quelle imprimante thermique installée sous Windows ;
   - imprimante réseau ESC/POS sur le port 9100 : `POST /fiscal/records/:id/print` ;
-  - flux binaire ESC/POS avec QR code natif : `GET /fiscal/records/:id/escpos`, utilisable plus tard pour le Bluetooth.
+  - flux binaire ESC/POS avec QR code natif : `GET /fiscal/records/:id/escpos`, envoyé par l’application mobile aux imprimantes Bluetooth BLE.
 
 ## Configuration
 

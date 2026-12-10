@@ -11,9 +11,20 @@
         {
           "photosPermission": "Autorisez Caisse POS à accéder aux photos pour les associer à vos produits."
         }
-      ]
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "Autorisez Caisse POS à utiliser le Bluetooth pour imprimer les tickets de caisse."
+        }
+      ],
+      "expo-secure-store"
     ],
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "android": {
       "package": "com.caisse.pos.saas"
     },

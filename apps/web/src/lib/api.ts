@@ -180,6 +180,8 @@ export type FiscalReportSummary = {
   saleCount: number;
   refundCount: number;
   copyCount: number;
+  trainingCount: number;
+  trainingTtcMillimes: number;
   salesTtcMillimes: number;
   refundsTtcMillimes: number;
   netTtcMillimes: number;
@@ -311,6 +313,27 @@ export async function loginToBackend(email: string, password: string): Promise<L
   }
 
   return response.json() as Promise<LoginResponse>;
+}
+
+export class SessionExpiredError extends Error {}
+
+/** Renouvelle le jeton d'accès (15 min) à partir du jeton de rafraîchissement (7 jours). */
+export async function refreshSession(
+  refreshToken: string,
+): Promise<{ accessToken: string; workspace: SessionWorkspace }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken, channel: 'web' }),
+    });
+  } catch {
+    throw new Error(`Backend injoignable à ${API_BASE_URL}.`);
+  }
+  if (response.status === 401) throw new SessionExpiredError('Session expirée.');
+  if (!response.ok) throw new Error(`Erreur API (${response.status})`);
+  return response.json() as Promise<{ accessToken: string; workspace: SessionWorkspace }>;
 }
 
 export const getProducts = (token: string) => apiRequest<Product[]>('/products', token);

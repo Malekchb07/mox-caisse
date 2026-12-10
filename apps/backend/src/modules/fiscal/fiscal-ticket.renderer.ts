@@ -64,10 +64,29 @@ const PAYMENT_LABELS: Record<string, string> = {
   mobile: 'Paiement mobile',
 };
 
-function center(text: string, width: number): string {
-  const trimmed = text.slice(0, width);
-  const padding = Math.max(0, Math.floor((width - trimmed.length) / 2));
-  return `${' '.repeat(padding)}${trimmed}`;
+/** Centre le texte et le replie sur plusieurs lignes au lieu de le tronquer. */
+function center(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let current = '';
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= width) {
+      current = candidate;
+      continue;
+    }
+    if (current) lines.push(current);
+    let rest = word;
+    while (rest.length > width) {
+      lines.push(rest.slice(0, width));
+      rest = rest.slice(width);
+    }
+    current = rest;
+  }
+  if (current) lines.push(current);
+  return lines.map((line) => {
+    const padding = Math.max(0, Math.floor((width - line.length) / 2));
+    return `${' '.repeat(padding)}${line}`;
+  });
 }
 
 function justify(left: string, right: string, width: number): string {
@@ -99,17 +118,17 @@ export function renderTicketLines(
   const separator = '-'.repeat(width);
   const lines: string[] = [];
   const title = payload.company.tradeName || payload.company.legalName || payload.branch.name;
-  lines.push(center(title.toUpperCase(), width));
+  lines.push(...center(title.toUpperCase(), width));
   if (payload.company.legalName && payload.company.legalName !== title) {
-    lines.push(center(payload.company.legalName, width));
+    lines.push(...center(payload.company.legalName, width));
   }
   if (payload.branch.address || payload.company.address) {
-    lines.push(center((payload.branch.address || payload.company.address) as string, width));
+    lines.push(...center((payload.branch.address || payload.company.address) as string, width));
   }
-  if (payload.company.phone) lines.push(center(`Tél : ${payload.company.phone}`, width));
-  lines.push(center(`MF : ${payload.company.taxId ?? 'NON RENSEIGNÉ'}`, width));
+  if (payload.company.phone) lines.push(...center(`Tél : ${payload.company.phone}`, width));
+  lines.push(...center(`MF : ${payload.company.taxId ?? 'NON RENSEIGNÉ'}`, width));
   lines.push(separator);
-  lines.push(center(`${OPERATION_LABELS[payload.operationType]} - ${TICKET_TYPE_LABELS[payload.ticketType]}`, width));
+  lines.push(...center(`${OPERATION_LABELS[payload.operationType]} - ${TICKET_TYPE_LABELS[payload.ticketType]}`, width));
   lines.push(justify('Ticket N°', payload.ticketNumber, width));
   if (payload.originalTicketNumber) {
     lines.push(justify('Ticket d’origine', payload.originalTicketNumber, width));
@@ -166,11 +185,14 @@ export function renderTicketLines(
     lines.push(justify('Montant rendu', formatMillimes(payload.payment.changeMillimes), width));
   }
   lines.push(separator);
-  lines.push(center(`Empreinte ${hash.slice(0, 16).toUpperCase()}`, width));
-  if (!payload.fiscalModuleId) {
-    lines.push(center('Caisse en attente d’homologation NACEF', width));
+  lines.push(...center(`Empreinte ${hash.slice(0, 16).toUpperCase()}`, width));
+  if (payload.operationType === 'training') {
+    lines.push(...center('*** SANS VALEUR FISCALE ***', width));
   }
-  lines.push(center('Merci de votre visite', width));
+  if (!payload.fiscalModuleId) {
+    lines.push(...center('Caisse en attente d’homologation NACEF', width));
+  }
+  lines.push(...center('Merci de votre visite', width));
   return lines;
 }
 

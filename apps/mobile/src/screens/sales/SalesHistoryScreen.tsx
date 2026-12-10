@@ -1,5 +1,12 @@
 import { useMemo, useState } from 'react';
-import { FlatList, SafeAreaView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  FlatList,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
@@ -41,7 +48,7 @@ export default function SalesHistoryScreen() {
   );
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['left', 'right']} style={s.container}>
       <View style={{ padding: 16, paddingBottom: 0 }}>
         {salesError ? (
           <TouchableOpacity style={s.card} onPress={() => void refreshSales()}>

@@ -360,6 +360,13 @@ export function FiscalPage() {
               <strong>{xReport.copyCount}</strong>
               <small>réimpressions</small>
             </article>
+            <article className="metric-card">
+              <span>Formation</span>
+              <strong>{xReport.trainingCount ?? 0}</strong>
+              <small>
+                sans valeur fiscale · {formatMillimes(xReport.trainingTtcMillimes ?? 0)}
+              </small>
+            </article>
           </div>
           <BreakdownTables
             taxBreakdown={xReport.taxBreakdown}
@@ -418,7 +425,8 @@ export function FiscalPage() {
                         <p className="muted">
                           Tickets {closure.firstSequence ?? '—'} à {closure.lastSequence ?? '—'} ·{' '}
                           {closure.saleCount} vente(s), {closure.refundCount} remboursement(s),{' '}
-                          {closure.copyCount} copie(s) · clôturée le{' '}
+                          {closure.copyCount} copie(s), {closure.trainingCount ?? 0} ticket(s) de
+                          formation · clôturée le{' '}
                           {formatDateTime(closure.createdAt)} · grand total{' '}
                           {formatMillimes(closure.grandTotalMillimes)}
                         </p>

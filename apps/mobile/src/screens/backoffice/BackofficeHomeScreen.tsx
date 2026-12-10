@@ -1,6 +1,12 @@
 import { useMemo } from 'react';
 import { BUSINESS_TYPE_LABELS, STAFF_ROLE_LABELS } from '@caisse/types';
-import { SafeAreaView, ScrollView, StatusBar, Text, View } from 'react-native';
+import {
+  ScrollView,
+  StatusBar,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Badge, Line } from '../../components/ui';
 import { useWorkspace } from '../../context/AuthContext';
@@ -41,7 +47,7 @@ export default function BackofficeHomeScreen() {
   );
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
         {salesError ? (

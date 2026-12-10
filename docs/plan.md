@@ -178,11 +178,12 @@ Aucune directive de migration de framework n’est applicable. Les incréments c
 
 **Tâches**
 
-- [x] T032 [Plan:9.1] Impression ESC/POS (80/58 mm, QR natif) : navigateur Windows, imprimante réseau 9100 et flux binaire réutilisable pour le Bluetooth. Le module Bluetooth mobile natif reste à faire.
+- [x] T032 [Plan:9.1] Impression ESC/POS (80/58 mm, QR natif) : navigateur Windows, imprimante réseau 9100 et Bluetooth BLE sur mobile.
 - [x] T033 [Plan:9.1] Obligations formalisées à partir du décret 2019-1126 dans [fiscalite-nacef.md](./fiscalite-nacef.md). Le cahier des charges NACEF (réservé aux fournisseurs accrédités) et les taux de TVA par activité restent à valider.
 - [x] T034 [Plan:9.1] Journal fiscal inaltérable et chaîné, TVA par produit, tickets numérotés (vente, remboursement, copie), rapports X/Z, vérification d’intégrité, traces et alarmes, file de transmission prête pour la passerelle homologuée (`apps/backend/src/modules/fiscal/`).
 - [ ] T035 [Plan:9.1] Adaptateur du protocole officiel NACEF (signature par certificat, format du QR code) après accréditation sur homologation.nacef.tn.
-- [ ] T036 [Plan:9.1] Mode formation (article 5) dans l’interface, et impression Bluetooth native sur mobile.
+- [x] T036 [Plan:9.1] Mode formation (article 5) : `POST /fiscal/training-tickets`, tickets « sans valeur fiscale » journalisés, comptés dans X/Z, bandeau sur la caisse mobile. Impression Bluetooth BLE sur mobile (recherche, choix, largeur 58/80 mm, impression automatique, copies numérotées et tickets de remboursement). Nécessite un build natif (`expo run:android`), pas Expo Go.
+- [x] T037 [Plan:9.1] Robustesse mobile (test sur émulateur Android) : session conservée dans le stockage chiffré du téléphone et jeton d’accès renouvelé automatiquement (web et mobile : il expirait au bout de 15 minutes sans renouvellement, ce qui bloquait la synchronisation et l’émission des tickets fiscaux) ; écrans sous la barre d’état Android corrigés ; copies fiscales numérotées et tickets de remboursement imprimables depuis le détail d’une vente ; encaissement des tables bloqué en mode formation ; lignes du ticket repliées au lieu d’être tronquées en 58 mm.
 
 **Validation** : test d’intégration `fiscal.integration.test.js` contre PostgreSQL couvrant la numérotation, le calcul TVA/remise en millimes, la répétition idempotente, la date future refusée, le remboursement, la copie, les rapports X/Z, le refus des modifications et suppressions par la base, et la détection d’une suppression frauduleuse. Builds backend/web et typecheck de tous les workspaces exécutés ; tickets web vérifiés dans le navigateur.
 

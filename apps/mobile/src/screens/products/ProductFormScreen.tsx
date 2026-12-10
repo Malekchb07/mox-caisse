@@ -5,13 +5,13 @@ import {
   Image,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -261,7 +261,7 @@ export default function ProductFormScreen() {
     selectedImage?.uri ?? (removePhoto ? undefined : getProductImageUrl(editingProduct?.imageUrl));
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['left', 'right']} style={s.container}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}

@@ -3,12 +3,12 @@ import {
   Alert,
   FlatList,
   Linking,
-  SafeAreaView,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
@@ -73,7 +73,7 @@ export default function ClientsListScreen() {
     Linking.openURL(`tel:${phone.replace(/\s/g, '')}`).catch(() => undefined);
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['left', 'right']} style={s.container}>
       <View style={{ padding: 16, paddingBottom: 0 }}>
         {clientsError ? (
           <Text

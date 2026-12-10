@@ -1,5 +1,13 @@
 import { useMemo, useState } from 'react';
-import { FlatList, Modal, SafeAreaView, Text, TextInput, View, TouchableOpacity } from 'react-native';
+import {
+  FlatList,
+  Modal,
+  Text,
+  TextInput,
+  View,
+  TouchableOpacity,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { Client } from '../types';

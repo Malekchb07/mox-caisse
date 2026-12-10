@@ -1,7 +1,30 @@
-import { Controller, Get, Header, Param, Post, Query, Req, StreamableFile, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  Post,
+  Query,
+  Req,
+  StreamableFile,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDateString, IsIn, IsInt, IsOptional, Max, Min } from 'class-validator';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
@@ -39,7 +62,44 @@ class TicketFormatQueryDto {
   width = 48;
 }
 
-const SALES_STAFF = ['cashier', 'waiter', 'seller', 'manager', 'owner'] as const;
+class TrainingItemDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  productId = 0;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100000)
+  quantity = 1;
+}
+
+class TrainingTicketDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => TrainingItemDto)
+  items: TrainingItemDto[] = [];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  discount = 0;
+
+  @IsIn(['cash', 'card', 'mobile'])
+  paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  amountReceived?: number;
+}
+
+const SALES_STAFF =['cashier', 'waiter', 'seller', 'manager', 'owner'] as const;
 const SUPERVISORS = ['manager', 'owner', 'accountant'] as const;
 
 @ApiTags('fiscal')
@@ -94,6 +154,13 @@ export class FiscalController {
   @Post('records/:id/copies')
   copy(@Param('id') id: string, @Req() request: AuthenticatedRequest) {
     return this.fiscalService.recordCopy(id, this.scope(request));
+  }
+
+  /** Mode formation : ticket journalisé « sans valeur fiscale », sans vente ni stock. */
+  @Roles(...SALES_STAFF)
+  @Post('training-tickets')
+  training(@Body() input: TrainingTicketDto, @Req() request: AuthenticatedRequest) {
+    return this.fiscalService.recordTraining(this.scope(request), input);
   }
 
   @Roles(...SALES_STAFF)

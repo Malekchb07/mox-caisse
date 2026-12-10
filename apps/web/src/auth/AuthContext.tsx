@@ -1,12 +1,25 @@
-import { createContext, ReactNode, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { SessionWorkspace } from '@caisse/types';
 
-import { loginToBackend } from '../lib/api';
+import { loginToBackend, refreshSession, SessionExpiredError } from '../lib/api';
 
 const STORAGE_KEY = 'caisse.session';
+/** Le jeton d'accès dure 15 minutes : on le renouvelle avant son expiration. */
+const REFRESH_EVERY_MS = 10 * 60 * 1000;
+const RETRY_AFTER_NETWORK_ERROR_MS = 30 * 1000;
 
 type StoredSession = {
   token: string;
+  refreshToken?: string;
   workspace: SessionWorkspace;
 };
 
@@ -27,39 +40,98 @@ function readStoredSession(): StoredSession | null {
   }
 }
 
+function writeStoredSession(session: StoredSession | null) {
+  if (session) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  else sessionStorage.removeItem(STORAGE_KEY);
+}
+
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const stored = readStoredSession();
+  const [stored] = useState(readStoredSession);
   const [token, setToken] = useState(stored?.token ?? '');
   const [workspace, setWorkspace] = useState<SessionWorkspace | null>(stored?.workspace ?? null);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const refreshTokenRef = useRef<string | null>(stored?.refreshToken ?? null);
+  const timerRef = useRef<number | null>(null);
+  const refreshingRef = useRef(false);
 
-  const login = async (email: string, password: string) => {
-    setIsAuthenticating(true);
-    try {
-      const response = await loginToBackend(email, password);
-      setToken(response.accessToken);
-      setWorkspace(response.workspace);
-      sessionStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ token: response.accessToken, workspace: response.workspace }),
-      );
-      return response.workspace;
-    } finally {
-      setIsAuthenticating(false);
-    }
+  const clearTimer = () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
   };
 
-  const logout = () => {
+  const logout = useCallback(() => {
+    clearTimer();
+    refreshTokenRef.current = null;
     setToken('');
     setWorkspace(null);
-    sessionStorage.removeItem(STORAGE_KEY);
-  };
+    writeStoredSession(null);
+  }, []);
+
+  const refreshNow = useCallback(async () => {
+    const refreshToken = refreshTokenRef.current;
+    if (!refreshToken || refreshingRef.current) return;
+    refreshingRef.current = true;
+    clearTimer();
+    try {
+      const renewed = await refreshSession(refreshToken);
+      if (refreshTokenRef.current !== refreshToken) return;
+      setToken(renewed.accessToken);
+      setWorkspace(renewed.workspace);
+      writeStoredSession({ token: renewed.accessToken, refreshToken, workspace: renewed.workspace });
+      timerRef.current = window.setTimeout(() => void refreshNow(), REFRESH_EVERY_MS);
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        logout();
+        return;
+      }
+      timerRef.current = window.setTimeout(() => void refreshNow(), RETRY_AFTER_NETWORK_ERROR_MS);
+    } finally {
+      refreshingRef.current = false;
+    }
+  }, [logout]);
+
+  useEffect(() => {
+    // Session ouverte avant cette version (sans jeton de rafraîchissement) : reconnexion.
+    if (stored && !stored.refreshToken) logout();
+    else if (stored) void refreshNow();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refreshNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearTimer();
+    };
+  }, [stored, refreshNow, logout]);
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      setIsAuthenticating(true);
+      try {
+        const response = await loginToBackend(email, password);
+        refreshTokenRef.current = response.refreshToken;
+        setToken(response.accessToken);
+        setWorkspace(response.workspace);
+        writeStoredSession({
+          token: response.accessToken,
+          refreshToken: response.refreshToken,
+          workspace: response.workspace,
+        });
+        clearTimer();
+        timerRef.current = window.setTimeout(() => void refreshNow(), REFRESH_EVERY_MS);
+        return response.workspace;
+      } finally {
+        setIsAuthenticating(false);
+      }
+    },
+    [refreshNow],
+  );
 
   const value = useMemo(
     () => ({ token, workspace, isAuthenticating, login, logout }),
-    [token, workspace, isAuthenticating],
+    [token, workspace, isAuthenticating, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

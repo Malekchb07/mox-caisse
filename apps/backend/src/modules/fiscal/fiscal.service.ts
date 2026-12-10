@@ -185,6 +185,78 @@ export class FiscalService implements OnModuleInit {
     });
   }
 
+  /**
+   * Mode formation (art. 5) : le ticket est journalisé et numéroté comme toute
+   * opération, mais il ne crée ni vente, ni paiement, ni mouvement de stock, et
+   * il est exclu du chiffre d'affaires. Il est imprimé « SANS VALEUR FISCALE ».
+   */
+  async recordTraining(
+    scope: FiscalScope,
+    input: {
+      items: Array<{ productId: number; quantity: number }>;
+      discount: number;
+      paymentMethod: 'cash' | 'card' | 'mobile';
+      amountReceived?: number;
+    },
+  ): Promise<FiscalTicketSummary> {
+    return this.prisma.$transaction(async (tx) => {
+      const productIds = [...new Set(input.items.map((item) => item.productId))];
+      const products = await tx.product.findMany({
+        where: { companyId: scope.companyId, id: { in: productIds } },
+      });
+      const byId = new Map(products.map((product) => [product.id, product]));
+      const items = input.items.map((item) => {
+        const product = byId.get(item.productId);
+        if (!product) throw new NotFoundException('Produit introuvable.');
+        return {
+          productId: product.id,
+          productName: product.name,
+          unitPrice: product.price,
+          quantity: item.quantity,
+          taxRate: product.taxRate,
+        };
+      });
+      const subtotal = items.reduce((sum, item) => sum + toMillimes(item.unitPrice) * item.quantity, 0);
+      const discountMillimes = toMillimes(input.discount);
+      if (discountMillimes > subtotal) {
+        throw new BadRequestException('La remise ne peut pas dépasser le sous-total.');
+      }
+      const amountMillimes = subtotal - discountMillimes;
+      const amountReceived = input.paymentMethod === 'cash' ? input.amountReceived : undefined;
+      if (amountReceived !== undefined && toMillimes(amountReceived) < amountMillimes) {
+        throw new BadRequestException('Le montant reçu est inférieur au total.');
+      }
+      const now = new Date();
+      const record = await this.append(tx, {
+        scope,
+        operationType: 'training',
+        ticketType: 'normal',
+        operationAt: now,
+        saleId: null,
+        refundId: null,
+        originalRecord: null,
+        customerName: 'Formation',
+        reason: null,
+        sale: {
+          id: 'training',
+          companyId: scope.companyId,
+          branchId: scope.branchId,
+          customerName: 'Formation',
+          discount: input.discount,
+          amount: amountMillimes / 1000,
+          paymentMethod: input.paymentMethod,
+          amountReceived: amountReceived ?? null,
+          change:
+            amountReceived === undefined ? null : (toMillimes(amountReceived) - amountMillimes) / 1000,
+          createdAt: now,
+          items,
+        },
+        grandTotalSign: 0,
+      });
+      return this.toSummary(record);
+    });
+  }
+
   async audit(
     tx: Tx | PrismaService,
     scope: { companyId: string; branchId?: string; userId?: string },
@@ -540,12 +612,18 @@ export class FiscalService implements OnModuleInit {
     let saleCount = 0;
     let refundCount = 0;
     let copyCount = 0;
+    let trainingCount = 0;
+    let trainingTtcMillimes = 0;
     let salesTtcMillimes = 0;
     let refundsTtcMillimes = 0;
 
     for (const record of records) {
       if (record.ticketType !== 'normal' || record.operationType === 'training') {
         if (record.ticketType === 'copy') copyCount += 1;
+        else if (record.operationType === 'training') {
+          trainingCount += 1;
+          trainingTtcMillimes += record.totalTtcMillimes;
+        }
         continue;
       }
       const sign = record.operationType === 'refund' ? -1 : 1;
@@ -572,6 +650,8 @@ export class FiscalService implements OnModuleInit {
       saleCount,
       refundCount,
       copyCount,
+      trainingCount,
+      trainingTtcMillimes,
       salesTtcMillimes,
       refundsTtcMillimes,
       netTtcMillimes: salesTtcMillimes - refundsTtcMillimes,
@@ -648,6 +728,8 @@ export class FiscalService implements OnModuleInit {
           saleCount: summary.saleCount,
           refundCount: summary.refundCount,
           copyCount: summary.copyCount,
+          trainingCount: summary.trainingCount,
+          trainingTtcMillimes: summary.trainingTtcMillimes,
           salesTtcMillimes: summary.salesTtcMillimes,
           refundsTtcMillimes: summary.refundsTtcMillimes,
           netTtcMillimes: summary.netTtcMillimes,

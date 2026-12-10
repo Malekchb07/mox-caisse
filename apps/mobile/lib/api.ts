@@ -577,3 +577,51 @@ export async function createFiscalCopy(recordId: string, token: string): Promise
   if (!response.ok) throw await readApiError(response, 'Impossible de créer la copie du ticket.');
   return (await response.json()) as FiscalTicketRef;
 }
+
+/** Flux ESC/POS du ticket fiscal, rendu par le serveur (32 colonnes = 58 mm, 48 = 80 mm). */
+export async function getFiscalTicketEscPos(
+  recordId: string,
+  width: 32 | 48,
+  token: string,
+): Promise<Uint8Array> {
+  const response = await fetchApi(
+    `/fiscal/records/${encodeURIComponent(recordId)}/escpos?width=${width}`,
+    { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok) throw await readApiError(response, 'Impossible de préparer l’impression.');
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+export type TrainingTicketPayload = {
+  items: Array<{ productId: number; quantity: number }>;
+  discount: number;
+  paymentMethod: 'cash' | 'card' | 'mobile';
+  amountReceived?: number;
+};
+
+/** Mode formation : ticket journalisé « sans valeur fiscale », sans vente ni stock. */
+export async function createTrainingTicket(
+  payload: TrainingTicketPayload,
+  token: string,
+): Promise<FiscalTicketRef> {
+  const response = await fetchApi('/fiscal/training-tickets', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw await readApiError(response, 'Impossible d’émettre le ticket de formation.');
+  return (await response.json()) as FiscalTicketRef;
+}
+
+/** Renouvelle le jeton d'accès (15 min) à partir du jeton de rafraîchissement (7 jours). */
+export async function refreshSession(
+  refreshToken: string,
+): Promise<{ accessToken: string; workspace: SessionWorkspace }> {
+  const response = await fetchApi('/auth/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken, channel: 'mobile' }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Session expirée : reconnectez-vous.');
+  return (await response.json()) as { accessToken: string; workspace: SessionWorkspace };
+}

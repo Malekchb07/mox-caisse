@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Badge, EmptyState, FilterChips, type Tone } from '../../components/ui';
 import { useData } from '../../context/DataContext';
@@ -71,7 +71,7 @@ export default function KitchenDisplayScreen() {
     iso ? Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000)) : null;
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <StatusBar barStyle="dark-content" />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
         {hospitalityError ? (

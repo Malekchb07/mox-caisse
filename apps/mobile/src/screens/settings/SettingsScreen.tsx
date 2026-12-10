@@ -1,16 +1,20 @@
 import { useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
-  SafeAreaView,
   ScrollView,
   Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { BUSINESS_TYPE_LABELS, STAFF_ROLE_LABELS } from '@caisse/types';
 
-import { Badge, Line } from '../../components/ui';
+import { Badge, Chip, Line } from '../../components/ui';
+import { DiscoveredPrinter, scanPrinters, printBytes } from '../../printing/bluetoothPrinter';
+import { buildTestTicket } from '../../printing/escpos';
+import { useSettingsStore } from '../../state/settingsStore';
 import { useAuth, useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
@@ -20,8 +24,14 @@ export default function SettingsScreen() {
   const { logout } = useAuth();
   const { sales, syncPendingSales, approvePriceConflict } = useData();
 
-  const [printerConnected, setPrinterConnected] = useState(false);
-  const [showCompanyOnReceipt, setShowCompanyOnReceipt] = useState(true);
+  const printer = useSettingsStore((state) => state.printer);
+  const paperWidth = useSettingsStore((state) => state.paperWidth);
+  const autoPrint = useSettingsStore((state) => state.autoPrint);
+  const trainingMode = useSettingsStore((state) => state.trainingMode);
+  const { setPrinter, setPaperWidth, setAutoPrint, setTrainingMode } = useSettingsStore.getState();
+  const [scanning, setScanning] = useState(false);
+  const [discovered, setDiscovered] = useState<DiscoveredPrinter[]>([]);
+  const [printing, setPrinting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [resolvingSaleId, setResolvingSaleId] = useState<string | null>(null);
   const [lastSync, setLastSync] = useState<Date | null>(null);
@@ -103,15 +113,53 @@ export default function SettingsScreen() {
     );
   };
 
-  const testPrint = () => {
-    if (!printerConnected) {
-      Alert.alert(
-        'Imprimante',
-        "Aucune imprimante connectée. Activez l'imprimante Bluetooth d'abord.",
+  const searchPrinters = async () => {
+    setDiscovered([]);
+    setScanning(true);
+    try {
+      await scanPrinters((found) =>
+        setDiscovered((current) =>
+          [...current.filter((item) => item.id !== found.id), found].sort(
+            (left, right) => (right.rssi ?? -200) - (left.rssi ?? -200),
+          ),
+        ),
       );
+    } catch (error) {
+      Alert.alert('Bluetooth', error instanceof Error ? error.message : 'Recherche impossible.');
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const testPrint = async () => {
+    if (!printer) {
+      Alert.alert('Imprimante', 'Choisissez d’abord une imprimante Bluetooth.');
       return;
     }
-    Alert.alert('Imprimante', "Ticket de test envoyé à l'imprimante.");
+    setPrinting(true);
+    try {
+      await printBytes(printer.id, buildTestTicket(paperWidth, printer.name));
+      Alert.alert('Imprimante', 'Ticket de test envoyé.');
+    } catch (error) {
+      Alert.alert('Imprimante', error instanceof Error ? error.message : 'Impression impossible.');
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const toggleTrainingMode = (enabled: boolean) => {
+    if (!enabled) {
+      setTrainingMode(false);
+      return;
+    }
+    Alert.alert(
+      'Mode formation',
+      'Les tickets émis seront marqués « SANS VALEUR FISCALE » : aucune vente, aucun paiement ni mouvement de stock ne sera enregistré. Ils restent tracés dans le journal fiscal. N’encaissez jamais un vrai client dans ce mode.',
+      [
+        { text: 'Annuler', style: 'cancel' },
+        { text: 'Activer', onPress: () => setTrainingMode(true) },
+      ],
+    );
   };
 
   const confirmLogout = () => {
@@ -125,7 +173,7 @@ export default function SettingsScreen() {
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
         <View style={s.card}>
           <Text style={s.sectionTitle}>Session</Text>
@@ -144,12 +192,45 @@ export default function SettingsScreen() {
         </View>
 
         <View style={[s.card, { marginTop: 16 }]}>
-          <Text style={s.sectionTitle}>Imprimante & tickets</Text>
-          <View
-            style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+          <Text style={s.sectionTitle}>Imprimante Bluetooth</Text>
+          <Text style={{ color: colors.textSecondary, marginBottom: 8 }}>
+            {printer ? `Imprimante choisie : ${printer.name}` : 'Aucune imprimante choisie.'}
+          </Text>
+          <TouchableOpacity
+            style={s.secondaryButton}
+            onPress={() => void searchPrinters()}
+            disabled={scanning}
           >
-            <Text style={{ color: colors.textPrimary }}>Imprimante Bluetooth connectée</Text>
-            <Switch value={printerConnected} onValueChange={setPrinterConnected} />
+            <Text style={s.secondaryButtonText}>
+              {scanning ? 'Recherche en cours…' : 'Rechercher des imprimantes'}
+            </Text>
+          </TouchableOpacity>
+          {scanning ? <ActivityIndicator style={{ marginTop: 8 }} /> : null}
+          {discovered.map((device) => (
+            <TouchableOpacity
+              key={device.id}
+              onPress={() => setPrinter({ id: device.id, name: device.name })}
+              style={{
+                paddingVertical: 10,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.border,
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+              }}
+            >
+              <Text style={{ color: colors.textPrimary, fontWeight: printer?.id === device.id ? '700' : '400' }}>
+                {printer?.id === device.id ? '✓ ' : ''}
+                {device.name}
+              </Text>
+              <Text style={{ color: colors.textSecondary }}>
+                {device.rssi !== null ? `${device.rssi} dBm` : ''}
+              </Text>
+            </TouchableOpacity>
+          ))}
+          <Text style={[s.subtitle, { marginTop: 12, marginBottom: 6 }]}>Largeur du papier</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Chip label="58 mm" active={paperWidth === 32} onPress={() => setPaperWidth(32)} />
+            <Chip label="80 mm" active={paperWidth === 48} onPress={() => setPaperWidth(48)} />
           </View>
           <View
             style={{
@@ -160,14 +241,39 @@ export default function SettingsScreen() {
               marginBottom: 12,
             }}
           >
-            <Text style={{ color: colors.textPrimary }}>
-              Nom de l&apos;établissement sur le ticket
+            <Text style={{ color: colors.textPrimary, flex: 1 }}>
+              Imprimer automatiquement après chaque vente
             </Text>
-            <Switch value={showCompanyOnReceipt} onValueChange={setShowCompanyOnReceipt} />
+            <Switch value={autoPrint} onValueChange={setAutoPrint} />
           </View>
-          <TouchableOpacity style={s.secondaryButton} onPress={testPrint}>
-            <Text style={s.secondaryButtonText}>Imprimer un ticket de test</Text>
+          <TouchableOpacity
+            style={s.secondaryButton}
+            onPress={() => void testPrint()}
+            disabled={printing}
+          >
+            <Text style={s.secondaryButtonText}>
+              {printing ? 'Impression…' : 'Imprimer un ticket de test'}
+            </Text>
           </TouchableOpacity>
+          {printer ? (
+            <TouchableOpacity style={{ marginTop: 10 }} onPress={() => setPrinter(null)}>
+              <Text style={{ color: colors.danger, textAlign: 'center' }}>Oublier cette imprimante</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <View style={[s.card, { marginTop: 16 }]}>
+          <Text style={s.sectionTitle}>Mode formation</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ color: colors.textPrimary, flex: 1 }}>
+              Former un employé sans enregistrer de vente
+            </Text>
+            <Switch value={trainingMode} onValueChange={toggleTrainingMode} />
+          </View>
+          <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
+            Tickets « sans valeur fiscale », tracés dans le journal et comptés dans la clôture Z.
+            Le mode se désactive au redémarrage de l’application.
+          </Text>
         </View>
 
         <View style={[s.card, { marginTop: 16 }]}>

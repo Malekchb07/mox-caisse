@@ -645,6 +645,9 @@ model FiscalClosure {
   saleCount            Int
   refundCount          Int
   copyCount            Int
+  /// Tickets émis en mode formation (sans valeur fiscale), comptés pour contrôle.
+  trainingCount        Int                      @default(0)
+  trainingTtcMillimes  Int                      @default(0)
   salesTtcMillimes     Int
   refundsTtcMillimes   Int
   netTtcMillimes       Int

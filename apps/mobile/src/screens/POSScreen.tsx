@@ -4,7 +4,6 @@ import {
   Alert,
   Image,
   Modal,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   Text,
@@ -13,6 +12,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BUSINESS_TYPE_LABELS } from '@caisse/types';
 
@@ -24,7 +24,9 @@ import { useData } from '../context/DataContext';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
 import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
-import { getProductImageUrl } from '../../lib/api';
+import { createTrainingTicket, getProductImageUrl } from '../../lib/api';
+import { printSaleReceipt } from '../printing/printReceipt';
+import { useSettingsStore } from '../state/settingsStore';
 import { createSaleId } from '../utils/sales';
 
 const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
@@ -52,6 +54,7 @@ export default function POSScreen() {
   const [received, setReceived] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<SaleRecord | null>(null);
+  const trainingMode = useSettingsStore((state) => state.trainingMode);
   const [clock, setClock] = useState(() => new Date());
   const searchRef = useRef<TextInput>(null);
 
@@ -177,6 +180,17 @@ export default function POSScreen() {
     ]);
   };
 
+  const autoPrint = (printed: SaleRecord, recordId?: string) => {
+    const settings = useSettingsStore.getState();
+    if (!settings.autoPrint || !settings.printer || !token) return;
+    printSaleReceipt(printed, workspace.company.name, token, recordId).catch((error: unknown) =>
+      Alert.alert(
+        'Impression',
+        `${error instanceof Error ? error.message : 'Impression impossible.'} La vente est bien enregistrée.`,
+      ),
+    );
+  };
+
   const validateSale = async () => {
     if (!cart.length || submitting) return;
     if (hasReceived && change !== null && change < 0) {
@@ -209,11 +223,47 @@ export default function POSScreen() {
       synced: false,
     };
 
+    if (trainingMode) {
+      try {
+        if (!token) throw new Error('Session expirée : reconnectez-vous.');
+        const ticket = await createTrainingTicket(
+          {
+            items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
+            discount: discount || 0,
+            paymentMethod: method === 'Cash' ? 'cash' : method === 'Carte' ? 'card' : 'mobile',
+            amountReceived: hasReceived ? receivedValue : undefined,
+          },
+          token,
+        );
+        const trainingSale: SaleRecord = {
+          ...sale,
+          customer: 'Formation',
+          synced: true,
+          fiscalTickets: [ticket],
+        };
+        resetSale();
+        setCartOpen(false);
+        setLastSale(trainingSale);
+        autoPrint(trainingSale, ticket.recordId);
+      } catch (error) {
+        Alert.alert(
+          'Mode formation',
+          error instanceof Error
+            ? error.message
+            : 'Le ticket de formation nécessite une connexion au serveur.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     try {
       const savedSale = await addSale(sale);
       resetSale();
       setCartOpen(false);
       setLastSale(savedSale);
+      autoPrint(savedSale);
       if (!savedSale.synced) {
         Alert.alert(
           savedSale.priceConflict ? 'Vérification requise' : 'Vente enregistrée hors ligne',
@@ -495,7 +545,9 @@ export default function POSScreen() {
           {submitting ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text style={s.primaryButtonText}>Encaisser · {formatTND(total)} ›</Text>
+            <Text style={s.primaryButtonText}>
+              {trainingMode ? "Ticket formation" : "Encaisser"} · {formatTND(total)} ›
+            </Text>
           )}
         </TouchableOpacity>
       </View>
@@ -503,8 +555,15 @@ export default function POSScreen() {
   );
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <StatusBar barStyle="dark-content" />
+      {trainingMode ? (
+        <View style={{ backgroundColor: '#b45309', paddingVertical: 6, paddingHorizontal: 16 }}>
+          <Text style={{ color: '#fff', fontWeight: '800', textAlign: 'center' }}>
+            MODE FORMATION · tickets sans valeur fiscale · aucune vente enregistrée
+          </Text>
+        </View>
+      ) : null}
       <View
         style={{
           backgroundColor: '#fff',

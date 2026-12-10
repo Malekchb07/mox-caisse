@@ -1,19 +1,20 @@
 import { useMemo, useState } from 'react';
 import {
   Alert,
-  SafeAreaView,
   ScrollView,
   StatusBar,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { BUSINESS_TYPE_LABELS } from '@caisse/types';
 
 import ReceiptModal from '../../components/ReceiptModal';
 import { Badge, Chip, FilterChips, Line, QtyStepper } from '../../components/ui';
 import { useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
+import { useSettingsStore } from '../../state/settingsStore';
 import { colors, sharedStyles as s } from '../../theme/styles';
 import type { PaymentMethod, Product, SaleRecord } from '../../types';
 import { formatTND, round3 } from '../../utils/format';
@@ -163,6 +164,8 @@ export default function HospitalityFloorScreen() {
     }
   };
 
+  const trainingMode = useSettingsStore((state) => state.trainingMode);
+
   const doClose = async () => {
     if (!activeTable?.activeOrder || !lines.length || submitting) return;
     setSubmitting(true);
@@ -188,6 +191,14 @@ export default function HospitalityFloorScreen() {
 
   const closeTable = () => {
     if (!activeTable?.activeOrder) return;
+    if (useSettingsStore.getState().trainingMode) {
+      // Une table encaissée crée une vraie vente : interdit en mode formation.
+      Alert.alert(
+        'Mode formation actif',
+        'L’encaissement d’une table enregistre une vraie vente. Utilisez l’écran Caisse pour les tickets de formation, ou désactivez le mode formation dans les Réglages.',
+      );
+      return;
+    }
     if (unsentCount > 0) {
       Alert.alert(
         'Articles non envoyés',
@@ -206,8 +217,15 @@ export default function HospitalityFloorScreen() {
   };
 
   return (
-    <SafeAreaView style={s.container}>
+    <SafeAreaView edges={['top', 'left', 'right']} style={s.container}>
       <StatusBar barStyle="dark-content" />
+      {trainingMode ? (
+        <View style={{ backgroundColor: '#b45309', paddingVertical: 6, paddingHorizontal: 16 }}>
+          <Text style={{ color: '#fff', fontWeight: '800', textAlign: 'center' }}>
+            MODE FORMATION · encaissement des tables bloqué
+          </Text>
+        </View>
+      ) : null}
       <ScrollView
         contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
         showsVerticalScrollIndicator={false}
