@@ -1,0 +1,32 @@
+CAISSE POS - INSTALLATION SUR UN AUTRE PC WINDOWS (SANS INTERNET)
+=================================================================
+
+Configuration requise : Windows 10 ou 11, 64 bits, environ 600 Mo libres.
+Aucun droit administrateur ni accès Internet n'est nécessaire.
+
+1. Brancher la clé sur le PC et ouvrir la clé dans l'Explorateur.
+2. Double-cliquer sur « CaissePOS-Setup.exe ».
+   Windows peut afficher « Windows a protégé votre ordinateur » (logiciel non
+   signé) : cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
+3. Une fenêtre noire s'ouvre et installe :
+   - le serveur de caisse et le back-office,
+   - une base de données PostgreSQL propre à ce PC (port 55432),
+   puis pose deux questions :
+   - « Charger les données de démonstration ? » : répondre O pour tester
+     (comptes de démonstration : voir la documentation du projet) ;
+   - « Démarrer automatiquement à l'ouverture de session ? ».
+4. Le navigateur s'ouvre sur http://localhost:4173.
+
+Ensuite : raccourci « Caisse POS » sur le bureau pour démarrer, et menu
+Démarrer > Caisse POS pour arrêter ou désinstaller.
+
+Mettre à jour : relancer un CaissePOS-Setup.exe plus récent. Les données
+(ventes, journal fiscal) sont conservées.
+
+Emplacement : %LOCALAPPDATA%\CaissePOS
+  data\postgres  base de données (journal fiscal : à sauvegarder, ne jamais supprimer)
+  data\logs      journaux en cas de problème
+
+Chaque PC installé a sa propre base et ses propres caisses : les ventes d'un PC
+ne sont pas visibles sur un autre. Une tablette Android du même Wi-Fi peut
+utiliser ce PC comme serveur via l'application mobile.

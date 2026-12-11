@@ -218,6 +218,7 @@ async function seedCafeOperations(company, branch, users) {
     update: {
       companyId: company.id,
       branchId: branch.id,
+      registerId: branch.id,
       openedById: manager.id,
       status: 'open',
       openingFloat: 100,
@@ -230,6 +231,7 @@ async function seedCafeOperations(company, branch, users) {
       id: DEMO_IDS.openSession,
       companyId: company.id,
       branchId: branch.id,
+      registerId: branch.id,
       openedById: manager.id,
       status: 'open',
       openingFloat: 100,
@@ -240,6 +242,7 @@ async function seedCafeOperations(company, branch, users) {
     update: {
       companyId: company.id,
       branchId: branch.id,
+      registerId: branch.id,
       openedById: manager.id,
       status: 'closed',
       openingFloat: 80,
@@ -252,6 +255,7 @@ async function seedCafeOperations(company, branch, users) {
       id: DEMO_IDS.closedSession,
       companyId: company.id,
       branchId: branch.id,
+      registerId: branch.id,
       openedById: manager.id,
       status: 'closed',
       openingFloat: 80,
@@ -809,6 +813,20 @@ async function main() {
         data: { businessType: tenant.businessType },
       });
     }
+    // Caisse principale de l'établissement (même identifiant que lui, comme au
+    // démarrage du serveur) : tiroirs et journaux fiscaux y sont rattachés.
+    await prisma.cashRegister.upsert({
+      where: { id: branch.id },
+      update: {},
+      create: {
+        id: branch.id,
+        companyId: company.id,
+        branchId: branch.id,
+        code: branch.cashRegisterId?.trim() || 'CAISSE-1',
+        name: 'Caisse principale',
+        fiscalModuleId: branch.fiscalModuleId,
+      },
+    });
 
     let stockAuditUserId;
     const users = new Map();

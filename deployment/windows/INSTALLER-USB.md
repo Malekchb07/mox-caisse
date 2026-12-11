@@ -1,5 +1,29 @@
 # Installation locale Windows
 
+## Installateur hors ligne (recommandé) : `CaissePOS-Setup.exe`
+
+Un seul fichier à copier sur une clé USB. Il installe sur n'importe quel PC Windows 10/11 64 bits, **sans Internet ni droits administrateur** :
+
+- le serveur de caisse et le back-office ;
+- Node.js (embarqué) ;
+- une base PostgreSQL 17 propre au PC (port 55432, accessible seulement depuis ce PC, mot de passe aléatoire) ;
+- des raccourcis : « Caisse POS » (bureau, menu Démarrer), « Arrêter Caisse POS », « Désinstaller Caisse POS ».
+
+Les données de démonstration sont proposées (réponse O). Le dossier d'installation est `%LOCALAPPDATA%\CaissePOS` : l'application et, dans `data\`, la base, les journaux et la configuration. Relancer un installateur plus récent met l'application à jour sans toucher aux données (avec la migration des caisses multiples). Une installation interrompue reprend où elle s'est arrêtée. La désinstallation conserve `data\` (journal fiscal à conserver).
+
+**Construire l'installateur** (sur le PC de développement, PostgreSQL 17 installé dans `C:\Program Files\PostgreSQL`, ou indiqué par `PG_HOME`) :
+
+```powershell
+node deployment/windows/build-setup.mjs            # crée deployment/windows/out/CaissePOS-Setup.exe
+node deployment/windows/build-setup.mjs --out E:\  # et le copie sur la clé avec LISEZMOI.txt
+```
+
+`--package-only` reconstruit l'exécutable à partir du dossier `out/CaissePOS` déjà préparé. L'exécutable n'est pas signé : Windows SmartScreen demande « Informations complémentaires → Exécuter quand même ».
+
+**Limites** : chaque PC a sa propre base (pas de partage des ventes entre PC) ; le pare-feu n'est pas ouvert automatiquement (une tablette du même Wi-Fi a besoin des ports 3000 et 4173 ouverts sur le PC).
+
+## Installation serveur avec PostgreSQL existant (ancienne méthode)
+
 Ce kit prépare le PC Windows du commerce comme serveur local Caisse POS. Il installe l’API et le back-office, mais utilise une instance PostgreSQL déjà installée. Les clients mobiles et les autres ordinateurs du réseau se connectent à l’adresse LAN de ce PC. Aucun accès Internet n’est nécessaire au fonctionnement quotidien après l’installation ; la première installation télécharge Node.js si nécessaire et les dépendances npm.
 
 ## Préparer la clé USB
