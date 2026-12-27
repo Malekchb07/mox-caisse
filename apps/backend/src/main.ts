@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import { getProductImageDirectory } from './modules/products/product-images.storage';
 import { AppModule } from './app.module';
 import { getJwtSecret } from './modules/auth/jwt-secret';
+import { serveWebFront } from './web-front';
 
 dotenv.config({ path: resolve(process.cwd(), '.env') });
 if (!process.env.DATABASE_URL) {
@@ -20,7 +21,13 @@ async function bootstrap(): Promise<void> {
   getJwtSecret();
   const app = await NestFactory.create(AppModule);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      // blob: sert à l'aperçu d'une photo de produit avant son envoi.
+      contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:'] } },
+    }),
+  );
+  if (process.env.WEB_DIST_DIR) serveWebFront(app, process.env.WEB_DIST_DIR);
   app.use('/uploads/products', express.static(getProductImageDirectory(), { index: false }));
   const allowedOrigins = process.env.CORS_ORIGINS?.split(',')
     .map((origin) => origin.trim())

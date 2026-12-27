@@ -4,6 +4,9 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { landingPath } from '../auth/landing';
 
+// Sur une adresse publique, le mot de passe de démonstration n'est pas prérempli.
+const DEMO_PASSWORD = import.meta.env.VITE_PUBLIC_DEMO === '1' ? '' : 'Password123!';
+
 const DEMO_ACCOUNTS = [
   { email: 'serveur@caisse.com', label: 'Serveur · Café' },
   { email: 'vendeur@caisse.com', label: 'Vendeur · Boutique' },
@@ -69,7 +72,7 @@ export function LoginPage() {
               className="ghost"
               onClick={() => {
                 setEmail(account.email);
-                setPassword('Password123!');
+                setPassword(DEMO_PASSWORD);
               }}>
               {account.label}
             </button>

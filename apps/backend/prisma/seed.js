@@ -3,7 +3,8 @@ const bcrypt = require('bcrypt');
 
 const prisma = new PrismaClient();
 
-const DEMO_PASSWORD = 'Password123!';
+const DEFAULT_DEMO_PASSWORD = 'Password123!';
+const DEMO_PASSWORD = process.env.DEMO_PASSWORD || DEFAULT_DEMO_PASSWORD;
 
 const PERMISSION_CODES = [
   'sales:read',
@@ -936,7 +937,11 @@ async function main() {
   console.log(
     'Seeded demo workspaces and CRUD samples for sales, stock, hospitality, cash and procurement',
   );
-  console.log(`Mot de passe démo: ${DEMO_PASSWORD}`);
+  console.log(
+    DEMO_PASSWORD === DEFAULT_DEMO_PASSWORD
+      ? `Mot de passe démo: ${DEMO_PASSWORD}`
+      : 'Mot de passe démo: valeur de DEMO_PASSWORD',
+  );
   console.log('proprietaire@caisse.com → Café / administration complète');
   console.log('serveur@caisse.com  → Café / interface salle');
   console.log('vendeur@caisse.com  → Boutique / interface retail');
