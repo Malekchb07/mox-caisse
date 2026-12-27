@@ -5,10 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PaymentEvent, SaleEvent } from '@caisse/types';
-import { Prisma, StockMovementReason } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { StockService } from '../stock/stock.service';
 import {
   CloseHospitalityOrderDto,
   HospitalityOrderItemDto,
@@ -43,6 +44,7 @@ export class HospitalityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fiscal: FiscalService,
+    private readonly stock: StockService,
   ) {}
 
   async findTables(companyId: string, branchId: string) {
@@ -357,22 +359,6 @@ export class HospitalityService {
         where: { companyId: scope.companyId, id: { in: productIds } },
       });
       const productsById = new Map(products.map((product) => [product.id, product]));
-      const quantities = new Map<number, number>();
-      for (const item of items) {
-        if (item.productId === null) continue;
-        quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
-      }
-      for (const [productId, quantity] of quantities) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-        const updated = await tx.product.updateMany({
-          where: { id: productId, companyId: scope.companyId, stock: { gte: quantity } },
-          data: { stock: { decrement: quantity } },
-        });
-        if (updated.count !== 1)
-          throw new ConflictException(`Stock insuffisant pour ${product.name}.`);
-      }
-
       const subtotal = this.roundTnd(
         items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
       );
@@ -403,6 +389,8 @@ export class HospitalityService {
                 productName: item.productName,
                 unitPrice: item.unitPrice,
                 quantity: item.quantity,
+                unit: product?.unit ?? 'piece',
+                unitCost: product?.averageCost ?? null,
                 lineTotal: this.roundTnd(item.unitPrice * item.quantity),
                 taxRate: product?.taxRate ?? 19,
                 stockTrackedAtSale: product !== undefined && product.stock !== null,
@@ -413,21 +401,7 @@ export class HospitalityService {
         include: { items: true, refund: true },
       });
 
-      for (const [productId, quantity] of quantities) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-        await tx.stockMovement.create({
-          data: {
-            companyId: scope.companyId,
-            productId,
-            productName: product.name,
-            saleId: sale.id,
-            userId: scope.userId,
-            quantityDelta: -quantity,
-            reason: StockMovementReason.sale,
-          },
-        });
-      }
+      await this.stock.moveSale(tx, scope, sale.id, 'sale', sale.items);
 
       const payment = await tx.payment.create({
         data: {

@@ -12,6 +12,7 @@ import QRCode from 'qrcode';
 
 import { FiscalTicketRef } from '@caisse/types';
 
+import { assertQuantityFitsUnit } from '../stock/quantity';
 import { PrismaService } from '../prisma/prisma.service';
 import { CashRegistersService } from './cash-registers.service';
 import { FiscalTransmissionService } from './fiscal-transmission.service';
@@ -28,6 +29,7 @@ import {
   GENESIS_HASH,
   mergeTaxBreakdowns,
   TaxBreakdownEntry,
+  lineTotalMillimes,
   toMillimes,
   tunisBusinessDate,
 } from './fiscal.math';
@@ -66,6 +68,7 @@ export type SaleForFiscal = {
     productName: string;
     unitPrice: number;
     quantity: number;
+    unit?: string;
     taxRate: number;
   }>;
 };
@@ -242,15 +245,17 @@ export class FiscalService implements OnModuleInit {
       const items = input.items.map((item) => {
         const product = byId.get(item.productId);
         if (!product) throw new NotFoundException('Produit introuvable.');
+        assertQuantityFitsUnit(item.quantity, product.unit, product.name);
         return {
           productId: product.id,
           productName: product.name,
           unitPrice: product.price,
           quantity: item.quantity,
+          unit: product.unit,
           taxRate: product.taxRate,
         };
       });
-      const subtotal = items.reduce((sum, item) => sum + toMillimes(item.unitPrice) * item.quantity, 0);
+      const subtotal = items.reduce((sum, item) => sum + lineTotalMillimes(toMillimes(item.unitPrice), item.quantity), 0);
       const discountMillimes = toMillimes(input.discount);
       if (discountMillimes > subtotal) {
         throw new BadRequestException('La remise ne peut pas dépasser le sous-total.');
@@ -341,6 +346,7 @@ export class FiscalService implements OnModuleInit {
         productId: item.productId,
         name: item.productName,
         quantity: item.quantity,
+        unit: item.unit,
         unitPriceTtc: item.unitPrice,
         taxRate: item.taxRate,
       })),
@@ -381,6 +387,7 @@ export class FiscalService implements OnModuleInit {
       lines: totals.lines.map((line) => ({
         name: line.name,
         quantity: line.quantity,
+        ...(line.unit && line.unit !== 'piece' ? { unit: line.unit } : {}),
         taxRate: line.taxRate,
         unitPriceHtMillimes: line.unitPriceHtMillimes,
         unitPriceTtcMillimes: line.unitPriceTtcMillimes,
@@ -486,6 +493,7 @@ export class FiscalService implements OnModuleInit {
         productName: line.name,
         unitPrice: line.unitPriceTtcMillimes / 1000,
         quantity: line.quantity,
+        unit: line.unit,
         taxRate: line.taxRate,
       })),
     };

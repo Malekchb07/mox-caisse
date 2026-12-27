@@ -1,5 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertQuantityFitsUnit } from '../stock/quantity';
+import { StockService } from '../stock/stock.service';
 import { CreatePurchaseDto, CreateSupplierDto } from './procurement.dto';
 
 type Scope = { companyId: string; branchId: string; userId: string };
@@ -10,7 +12,10 @@ const purchaseInclude = {
 
 @Injectable()
 export class ProcurementService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly stock: StockService,
+  ) {}
 
   findSuppliers(companyId: string) {
     return this.prisma.supplier.findMany({
@@ -63,7 +68,7 @@ export class ProcurementService {
         companyId: scope.companyId,
         id: { in: input.items.map((item) => item.productId) },
       },
-      select: { id: true, name: true },
+      select: { id: true, name: true, unit: true },
     });
     if (products.length !== input.items.length) {
       throw new NotFoundException(
@@ -71,6 +76,10 @@ export class ProcurementService {
       );
     }
     const productsById = new Map(products.map((product) => [product.id, product]));
+    for (const item of input.items) {
+      const product = productsById.get(item.productId)!;
+      assertQuantityFitsUnit(item.quantity, product.unit, product.name);
+    }
     const items = input.items.map((item) => ({
       productId: item.productId,
       productName: productsById.get(item.productId)!.name,
@@ -114,28 +123,20 @@ export class ProcurementService {
         throw new ConflictException('Cet achat ne peut pas être réceptionné.');
       }
 
-      for (const item of current.items) {
-        const product = await tx.product.findFirst({
-          where: { id: item.productId, companyId: scope.companyId },
-          select: { id: true },
-        });
-        if (!product) throw new NotFoundException('Un produit de cet achat n’existe plus.');
-        await tx.$executeRaw`
-          UPDATE "Product"
-          SET "stock" = COALESCE("stock", 0) + ${item.quantity}, "updatedAt" = NOW()
-          WHERE "id" = ${item.productId} AND "companyId" = ${scope.companyId}
-        `;
-        await tx.stockMovement.create({
-          data: {
-            companyId: scope.companyId,
-            productId: item.productId,
-            productName: item.productName,
-            purchaseId,
-            userId: scope.userId,
-            quantityDelta: item.quantity,
-            reason: 'purchase',
-            note: `Réception achat ${purchaseId}`,
-          },
+      const warehouseId = await this.stock.ensureMainWarehouse(tx, scope.companyId, scope.branchId);
+      for (const item of [...current.items].sort((left, right) => left.productId - right.productId)) {
+        await this.stock.move(tx, {
+          companyId: scope.companyId,
+          warehouseId,
+          productId: item.productId,
+          productName: item.productName,
+          purchaseId,
+          userId: scope.userId,
+          delta: item.quantity,
+          reason: 'purchase',
+          incomingUnitCost: item.unitCost,
+          startTracking: true,
+          note: `Réception achat ${purchaseId}`,
         });
       }
 

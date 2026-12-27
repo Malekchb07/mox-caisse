@@ -94,16 +94,28 @@ export interface SalePageEvent {
   };
 }
 
+/** Unité de vente ; seule la pièce impose une quantité entière. */
+export type ProductUnit = 'piece' | 'kg' | 'litre' | 'metre';
+
 export interface SaleItemEvent {
   productId: number | null;
   productName: string;
   unitPrice: number;
   quantity: number;
+  unit?: ProductUnit;
   lineTotal: number;
   taxRate?: number;
 }
 
-export type StockMovementReason = 'sale' | 'entry' | 'correction' | 'return' | 'purchase';
+export type StockMovementReason =
+  | 'sale'
+  | 'entry'
+  | 'correction'
+  | 'return'
+  | 'purchase'
+  | 'exit'
+  | 'transfer'
+  | 'inventory';
 
 export interface StockMovementEvent {
   id: string;
@@ -115,6 +127,7 @@ export interface StockMovementEvent {
   quantityDelta: number;
   reason: StockMovementReason;
   note: string | null;
+  warehouse?: { id: string; name: string } | null;
   createdAt: string;
   user: {
     firstName: string | null;

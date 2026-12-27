@@ -4,13 +4,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, StockMovementReason } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 import { PaymentEvent, SaleEvent, SalePageEvent } from '@caisse/types';
 
 import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
-import { TUNISIAN_VAT_RATES } from '../fiscal/fiscal.math';
+import { lineTotalMillimes, TUNISIAN_VAT_RATES, toMillimes } from '../fiscal/fiscal.math';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertQuantityFitsUnit } from '../stock/quantity';
+import { StockService } from '../stock/stock.service';
 
 /** Tolérance d'horloge pour une vente datée par l'appareil. */
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -61,6 +63,7 @@ export class SalesRepository {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fiscal: FiscalService,
+    private readonly stock: StockService,
   ) {}
 
   /** Refuse les dates d'opération incohérentes fournies par l'appareil. */
@@ -196,6 +199,11 @@ export class SalesRepository {
         if (!product && !priceOverrideApprovedById) {
           throw new NotFoundException('Produit introuvable.');
         }
+        if (product) assertQuantityFitsUnit(item.quantity, product.unit, product.name);
+        const unitPrice =
+          priceOverrideApprovedById && item.expectedUnitPrice !== undefined
+            ? item.expectedUnitPrice
+            : product!.price;
 
         return {
           productId: product?.id ?? null,
@@ -203,16 +211,11 @@ export class SalesRepository {
             priceOverrideApprovedById && item.expectedProductName
               ? item.expectedProductName
               : product!.name,
-          unitPrice:
-            priceOverrideApprovedById && item.expectedUnitPrice !== undefined
-              ? item.expectedUnitPrice
-              : product!.price,
+          unitPrice,
           quantity: item.quantity,
-          lineTotal: this.roundTnd(
-            (priceOverrideApprovedById && item.expectedUnitPrice !== undefined
-              ? item.expectedUnitPrice
-              : product!.price) * item.quantity,
-          ),
+          unit: product?.unit ?? 'piece',
+          unitCost: product?.averageCost ?? null,
+          lineTotal: lineTotalMillimes(toMillimes(unitPrice), item.quantity) / 1000,
           taxRate:
             priceOverrideApprovedById && item.expectedTaxRate !== undefined
               ? item.expectedTaxRate
@@ -236,27 +239,6 @@ export class SalesRepository {
       const change =
         amountReceived === undefined ? undefined : this.roundTnd(amountReceived - amount);
 
-      const quantitiesByProduct = new Map<number, number>();
-      for (const item of input.items) {
-        quantitiesByProduct.set(
-          item.productId,
-          (quantitiesByProduct.get(item.productId) ?? 0) + item.quantity,
-        );
-      }
-
-      for (const [productId, quantity] of quantitiesByProduct) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-
-        const updated = await tx.product.updateMany({
-          where: { id: productId, companyId: input.companyId, stock: { gte: quantity } },
-          data: { stock: { decrement: quantity } },
-        });
-        if (updated.count !== 1) {
-          throw new ConflictException(`Stock insuffisant pour ${product.name}.`);
-        }
-      }
-
       const created = await tx.sale.create({
         data: {
           id: input.id,
@@ -279,21 +261,13 @@ export class SalesRepository {
         },
         include: saleInclude,
       });
-      for (const [productId, quantity] of quantitiesByProduct) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-        await tx.stockMovement.create({
-          data: {
-            companyId: input.companyId,
-            productId,
-            productName: product.name,
-            saleId: created.id,
-            userId: actorUserId,
-            quantityDelta: -quantity,
-            reason: StockMovementReason.sale,
-          },
-        });
-      }
+      await this.stock.moveSale(
+        tx,
+        { companyId: input.companyId, branchId: input.branchId, userId: actorUserId },
+        created.id,
+        'sale',
+        created.items,
+      );
       const fiscalTicket = await this.fiscal.recordSale(tx, created, actorUserId, input.registerId);
       if (now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS) {
         await this.fiscal.audit(
@@ -510,34 +484,13 @@ export class SalesRepository {
           throw new BadRequestException('Seule une vente terminée peut être remboursée.');
         }
 
-        const returnedQuantities = new Map<number, { quantity: number; productName: string }>();
-        for (const item of existing.items) {
-          if (item.productId === null || !item.stockTrackedAtSale) continue;
-          const current = returnedQuantities.get(item.productId);
-          returnedQuantities.set(item.productId, {
-            quantity: (current?.quantity ?? 0) + item.quantity,
-            productName: item.productName,
-          });
-        }
-        for (const [productId, returned] of returnedQuantities) {
-          const updatedStock = await tx.product.updateMany({
-            where: { id: productId, companyId, stock: { not: null } },
-            data: { stock: { increment: returned.quantity } },
-          });
-          if (updatedStock.count === 1) {
-            await tx.stockMovement.create({
-              data: {
-                companyId,
-                productId,
-                productName: returned.productName,
-                saleId: existing.id,
-                userId: actorUserId,
-                quantityDelta: returned.quantity,
-                reason: StockMovementReason.return,
-              },
-            });
-          }
-        }
+        await this.stock.moveSale(
+          tx,
+          { companyId, branchId, userId: actorUserId },
+          existing.id,
+          'return',
+          existing.items.filter((item) => item.stockTrackedAtSale),
+        );
 
         // Un remboursement en espèces sort l'argent du tiroir de la session en cours,
         // même si la vente avait été encaissée lors d'une session précédente.
@@ -679,6 +632,7 @@ export class SalesRepository {
         productName: item.productName,
         unitPrice: item.unitPrice,
         quantity: item.quantity,
+        unit: item.unit,
         lineTotal: item.lineTotal,
         taxRate: item.taxRate,
       })),

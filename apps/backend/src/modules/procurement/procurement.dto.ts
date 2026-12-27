@@ -43,12 +43,13 @@ export class PurchaseItemDto {
   productId = 1;
 
   @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
   quantity = 1;
 
   @Type(() => Number)
-  @IsNumber()
+  /** Prix d'achat unitaire hors taxes. */
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0.001)
   unitCost = 0.001;
 }

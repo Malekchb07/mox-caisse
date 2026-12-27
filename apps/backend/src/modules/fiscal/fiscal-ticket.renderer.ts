@@ -1,4 +1,4 @@
-import { formatMillimes } from './fiscal.math';
+import { formatMillimes, lineTotalMillimes } from './fiscal.math';
 
 /** Contenu canonique d'un ticket, tel qu'il est chaîné dans le journal fiscal. */
 export type FiscalTicketPayload = {
@@ -30,6 +30,8 @@ export type FiscalTicketPayload = {
   lines: Array<{
     name: string;
     quantity: number;
+    /** Unité de mesure, absente pour une vente à la pièce. */
+    unit?: string;
     taxRate: number;
     unitPriceHtMillimes: number;
     unitPriceTtcMillimes: number;
@@ -47,6 +49,13 @@ export type FiscalTicketPayload = {
     changeMillimes: number | null;
   };
 };
+
+const UNIT_SYMBOLS: Record<string, string> = { kg: 'kg', litre: 'L', metre: 'm' };
+
+function formatQuantity(quantity: number, unit?: string): string {
+  const symbol = unit ? UNIT_SYMBOLS[unit] : undefined;
+  return symbol ? `${quantity.toFixed(3)} ${symbol}` : String(quantity);
+}
 
 const OPERATION_LABELS: Record<FiscalTicketPayload['operationType'], string> = {
   sale: 'VENTE',
@@ -158,8 +167,8 @@ export function renderTicketLines(
     lines.push(line.name.slice(0, width));
     lines.push(
       justify(
-        `  ${line.quantity} x ${formatMillimes(line.unitPriceHtMillimes)} HT (TVA ${line.taxRate}%)`,
-        formatMillimes(line.quantity * line.unitPriceTtcMillimes),
+        `  ${formatQuantity(line.quantity, line.unit)} x ${formatMillimes(line.unitPriceHtMillimes)} HT (TVA ${line.taxRate}%)`,
+        formatMillimes(lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity)),
         width,
       ),
     );

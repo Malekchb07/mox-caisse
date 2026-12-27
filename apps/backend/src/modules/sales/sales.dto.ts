@@ -25,8 +25,8 @@ export class CreateSaleItemDto {
   productId = 0;
 
   @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
   @Max(100000)
   quantity = 1;
 

@@ -22,10 +22,19 @@ export function formatMillimes(millimes: number): string {
   return `${sign}${Math.floor(absolute / 1000)}.${String(absolute % 1000).padStart(3, '0')}`;
 }
 
+/**
+ * Total TTC d'une ligne, arrondi au millime. La quantité est ramenée en millièmes
+ * entiers : 0,350 kg à 12,500 DT donne exactement 4375 millimes.
+ */
+export function lineTotalMillimes(unitPriceTtcMillimes: number, quantity: number): number {
+  return Math.round((unitPriceTtcMillimes * Math.round(quantity * 1000)) / 1000);
+}
+
 export type FiscalLineInput = {
   productId: number | null;
   name: string;
   quantity: number;
+  unit?: string;
   unitPriceTtc: number;
   taxRate: number;
 };
@@ -34,6 +43,7 @@ export type FiscalLine = {
   productId: number | null;
   name: string;
   quantity: number;
+  unit?: string;
   taxRate: number;
   unitPriceTtcMillimes: number;
   unitPriceHtMillimes: number;
@@ -76,16 +86,18 @@ export function computeFiscalTotals(
   const discountMillimes = toMillimes(discountAmount);
   const lines: FiscalLine[] = inputs.map((input) => {
     const unitPriceTtcMillimes = toMillimes(input.unitPriceTtc);
+    const grossTtcMillimes = lineTotalMillimes(unitPriceTtcMillimes, input.quantity);
     return {
       productId: input.productId,
       name: input.name,
       quantity: input.quantity,
+      unit: input.unit,
       taxRate: input.taxRate,
       unitPriceTtcMillimes,
       unitPriceHtMillimes: htFromTtc(unitPriceTtcMillimes, input.taxRate),
-      grossTtcMillimes: unitPriceTtcMillimes * input.quantity,
+      grossTtcMillimes,
       discountMillimes: 0,
-      netTtcMillimes: unitPriceTtcMillimes * input.quantity,
+      netTtcMillimes: grossTtcMillimes,
     };
   });
   const grossTtcMillimes = lines.reduce((sum, line) => sum + line.grossTtcMillimes, 0);

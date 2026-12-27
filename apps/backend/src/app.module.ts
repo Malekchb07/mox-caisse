@@ -17,6 +17,7 @@ import { CashRegisterModule } from './modules/cash-register/cash-register.module
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { StockModule } from './modules/stock/stock.module';
 import { SynchronizationModule } from './modules/synchronization/synchronization.module';
 import { UsersModule } from './modules/users/users.module';
 
@@ -24,6 +25,7 @@ import { UsersModule } from './modules/users/users.module';
   imports: [
     PrismaModule,
     FiscalModule,
+    StockModule,
     AuthModule,
     UsersModule,
     RolesModule,

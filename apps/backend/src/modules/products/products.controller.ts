@@ -4,10 +4,12 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Req,
   UploadedFile,
   UseGuards,
@@ -16,13 +18,13 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
-import { diskStorage } from 'multer';
+import { diskStorage, memoryStorage } from 'multer';
 
 import { Roles } from '../auth/roles.decorator';
 import { RolesGuard } from '../auth/roles.guard';
 import { getProductImageDirectory } from './product-images.storage';
 import { CreateProductDto, UpdateProductDto } from './products.dto';
-import { ProductsService } from './products.service';
+import { ProductsService, ProductViewer } from './products.service';
 
 const imageExtensions: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -30,7 +32,7 @@ const imageExtensions: Record<string, string> = {
   'image/webp': 'webp',
 };
 
-type AuthenticatedRequest = { user: { companyId: string; id: string } };
+type AuthenticatedRequest = { user: ProductViewer };
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -42,13 +44,40 @@ export class ProductsController {
   @Roles('cashier', 'waiter', 'seller', 'manager', 'owner')
   @Get()
   findAll(@Req() request: AuthenticatedRequest) {
-    return this.productsService.findAll(request.user.companyId);
+    return this.productsService.findAll(request.user);
+  }
+
+  @Roles('manager', 'owner')
+  @Get('export')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="articles.csv"')
+  exportCsv(@Req() request: AuthenticatedRequest) {
+    return this.productsService.exportCsv(request.user);
+  }
+
+  /** Sans `apply=true`, contrôle seulement le fichier. */
+  @Roles('manager', 'owner')
+  @Post('import')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    }),
+  )
+  importCsv(
+    @Req() request: AuthenticatedRequest,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Query('apply') apply?: string,
+  ) {
+    if (!file) throw new BadRequestException('Sélectionnez un fichier CSV de moins de 5 Mo.');
+    return this.productsService.importCsv(request.user, file.buffer, apply !== 'true');
   }
 
   @Roles('seller', 'manager', 'owner')
   @Post()
   create(@Req() request: AuthenticatedRequest, @Body() payload: CreateProductDto) {
-    return this.productsService.create(request.user.companyId, request.user.id, payload);
+    return this.productsService.create(request.user, payload);
   }
 
   @Roles('seller', 'manager', 'owner')
@@ -58,7 +87,7 @@ export class ProductsController {
     @Param('id', ParseIntPipe) id: number,
     @Body() payload: UpdateProductDto,
   ) {
-    return this.productsService.update(request.user.companyId, id, payload);
+    return this.productsService.update(request.user, id, payload);
   }
 
   @Roles('seller', 'manager', 'owner')
@@ -94,13 +123,13 @@ export class ProductsController {
   ) {
     if (!file)
       throw new BadRequestException('Sélectionnez une image JPEG, PNG ou WebP de moins de 5 Mo.');
-    return this.productsService.setImage(request.user.companyId, id, file);
+    return this.productsService.setImage(request.user, id, file);
   }
 
   @Roles('seller', 'manager', 'owner')
   @Delete(':id/image')
   removeImage(@Req() request: AuthenticatedRequest, @Param('id', ParseIntPipe) id: number) {
-    return this.productsService.removeImage(request.user.companyId, id);
+    return this.productsService.removeImage(request.user, id);
   }
 
   @Roles('seller', 'manager', 'owner')

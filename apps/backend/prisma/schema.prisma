@@ -130,32 +130,36 @@ enum BusinessType {
 }
 
 model Company {
-  id             String                @id @default(uuid())
-  code           String?               @unique
-  name           String
-  businessType   BusinessType          @default(retail)
+  id              String                @id @default(uuid())
+  code            String?               @unique
+  name            String
+  businessType    BusinessType          @default(retail)
   /// Raison sociale (art. 7 du décret 2019-1126).
-  legalName      String?
+  legalName       String?
   /// Nom commercial imprimé sur le ticket.
-  tradeName      String?
+  tradeName       String?
   /// Matricule fiscal (identifiant unique fiscal tunisien).
-  taxId          String?
-  address        String?
-  phone          String?
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
-  branches       Branch[]
-  clients        Client[]
-  products       Product[]
-  stockMovements StockMovement[]
-  users          User[]
-  roles          Role[]
-  sales          Sale[]
-  payments       Payment[]
-  refunds        Refund[]
-  cashSessions   CashRegisterSession[]
-  suppliers      Supplier[]
-  purchases      Purchase[]
+  taxId           String?
+  address         String?
+  phone           String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  branches        Branch[]
+  clients         Client[]
+  products        Product[]
+  stockMovements  StockMovement[]
+  users           User[]
+  roles           Role[]
+  sales           Sale[]
+  payments        Payment[]
+  refunds         Refund[]
+  cashSessions    CashRegisterSession[]
+  suppliers       Supplier[]
+  purchases       Purchase[]
+  productFamilies ProductFamily[]
+  warehouses      Warehouse[]
+  stockDocuments  StockDocument[]
+  stockCounts     StockCount[]
 }
 
 model Product {
@@ -165,9 +169,22 @@ model Product {
   name                  String
   price                 Float
   barcode               String
+  /// Nom de la famille, recopié pour les caisses hors ligne.
   category              String?
-  stock                 Int?
-  lowStockThreshold     Int                    @default(5)
+  familyId              String?
+  family                ProductFamily?         @relation(fields: [familyId], references: [id], onDelete: SetNull)
+  unit                  ProductUnit            @default(piece)
+  /// Dernier prix d'achat hors taxes.
+  purchasePrice         Float?
+  /// Coût moyen pondéré hors taxes, commun à tous les dépôts.
+  averageCost           Float?
+  stockLevels           StockLevel[]
+  stockDocumentLines    StockDocumentLine[]
+  stockCountLines       StockCountLine[]
+  /// Quantité totale tous dépôts confondus (null : article non suivi). Le détail
+  /// est dans StockLevel ; seul StockService modifie les deux ensemble.
+  stock                 Float?
+  lowStockThreshold     Float                  @default(5)
   /// Taux de TVA en pourcentage ; le prix de vente est toutes taxes comprises.
   taxRate               Float                  @default(19)
   imageUrl              String?
@@ -222,6 +239,7 @@ model Branch {
   cashSessions       CashRegisterSession[]
   purchases          Purchase[]
   cashRegisters      CashRegister[]
+  warehouses         Warehouse[]
 }
 
 /// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
@@ -241,7 +259,7 @@ model CashRegister {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  sessions       CashRegisterSession[]
+  sessions CashRegisterSession[]
 
   @@unique([branchId, code])
   @@index([companyId, branchId])
@@ -368,18 +386,21 @@ model Sale {
 }
 
 model SaleItem {
-  id                 String   @id @default(uuid())
+  id                 String      @id @default(uuid())
   saleId             String
-  sale               Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale               Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
   productId          Int?
-  product            Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  product            Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
   productName        String
   unitPrice          Float
-  quantity           Int
+  quantity           Float
   lineTotal          Float
+  unit               ProductUnit @default(piece)
+  /// Coût moyen hors taxes au moment de la vente (null : inconnu).
+  unitCost           Float?
   /// Taux de TVA appliqué au moment de la vente (instantané).
-  taxRate            Float    @default(19)
-  stockTrackedAtSale Boolean  @default(true)
+  taxRate            Float       @default(19)
+  stockTrackedAtSale Boolean     @default(true)
 
   @@index([saleId])
 }
@@ -390,6 +411,9 @@ enum StockMovementReason {
   correction
   return
   purchase
+  exit
+  transfer
+  inventory
 }
 
 model StockMovement {
@@ -405,10 +429,16 @@ model StockMovement {
   purchase      Purchase?           @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
   userId        String?
   user          User?               @relation("PurchaseMovementUser", fields: [userId], references: [id], onDelete: SetNull)
-  quantityDelta Int
+  quantityDelta Float
   reason        StockMovementReason
   note          String?
   createdAt     DateTime            @default(now())
+  warehouseId   String?
+  warehouse     Warehouse?          @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  documentId    String?
+  document      StockDocument?      @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  countId       String?
+  unitCost      Float?
 
   @@unique([saleId, productId, reason])
   @@index([companyId, productId, createdAt])
@@ -538,7 +568,7 @@ model PurchaseItem {
   productId   Int
   product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
   productName String
-  quantity    Int
+  quantity    Float
   unitCost    Float
   lineTotal   Float
 
@@ -770,4 +800,143 @@ model FiscalAuditEvent {
 
   @@index([companyId, branchId, createdAt])
   @@index([severity, createdAt])
+}
+
+enum ProductUnit {
+  piece
+  kg
+  litre
+  metre
+}
+
+/// Famille d'articles, avec un niveau de sous-famille au plus.
+model ProductFamily {
+  id        String          @id @default(uuid())
+  companyId String
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  parentId  String?
+  parent    ProductFamily?  @relation("FamilyTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children  ProductFamily[] @relation("FamilyTree")
+  products  Product[]
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([companyId, name])
+}
+
+/// Dépôt de stock. Le dépôt de vente d'un établissement porte l'identifiant de
+/// cet établissement ; les autres sont des réserves.
+model Warehouse {
+  id           String          @id @default(uuid())
+  companyId    String
+  company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId     String
+  branch       Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name         String
+  isActive     Boolean         @default(true)
+  levels       StockLevel[]
+  movements    StockMovement[]
+  documentsOut StockDocument[] @relation("StockDocumentWarehouse")
+  documentsIn  StockDocument[] @relation("StockDocumentTarget")
+  counts       StockCount[]
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([branchId, name])
+  @@index([companyId])
+}
+
+model StockLevel {
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  productId   Int
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity    Float     @default(0)
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@id([warehouseId, productId])
+  @@index([productId])
+}
+
+enum StockDocumentType {
+  entry
+  exit
+  transfer
+}
+
+/// Bon d'entrée, de sortie ou de transfert : appliqué dès sa création, jamais modifié.
+model StockDocument {
+  id                String              @id @default(uuid())
+  companyId         String
+  company           Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  type              StockDocumentType
+  number            Int
+  warehouseId       String
+  warehouse         Warehouse           @relation("StockDocumentWarehouse", fields: [warehouseId], references: [id], onDelete: Cascade)
+  targetWarehouseId String?
+  targetWarehouse   Warehouse?          @relation("StockDocumentTarget", fields: [targetWarehouseId], references: [id], onDelete: Cascade)
+  note              String?
+  createdById       String
+  createdByName     String
+  lines             StockDocumentLine[]
+  movements         StockMovement[]
+  createdAt         DateTime            @default(now())
+
+  @@unique([companyId, type, number])
+}
+
+model StockDocumentLine {
+  id          String        @id @default(uuid())
+  documentId  String
+  document    StockDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  productId   Int?
+  product     Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName String
+  unit        ProductUnit
+  quantity    Float
+  unitCost    Float?
+
+  @@index([documentId])
+}
+
+enum StockCountStatus {
+  open
+  validated
+  cancelled
+}
+
+/// Inventaire physique d'un dépôt.
+model StockCount {
+  id            String           @id @default(uuid())
+  companyId     String
+  company       Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  warehouseId   String
+  warehouse     Warehouse        @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  status        StockCountStatus @default(open)
+  note          String?
+  createdById   String
+  createdByName String
+  validatedById String?
+  validatedAt   DateTime?
+  lines         StockCountLine[]
+  createdAt     DateTime         @default(now())
+
+  @@index([companyId, status])
+}
+
+model StockCountLine {
+  countId          String
+  count            StockCount  @relation(fields: [countId], references: [id], onDelete: Cascade)
+  productId        Int
+  product          Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productName      String
+  unit             ProductUnit
+  /// Stock théorique au moment du comptage : les ventes faites ensuite ne faussent pas l'écart.
+  expectedQuantity Float
+  countedQuantity  Float
+  unitCost         Float?
+  countedAt        DateTime    @default(now())
+
+  @@id([countId, productId])
 }
