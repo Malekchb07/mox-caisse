@@ -186,20 +186,30 @@ test(
       await assertConsistent();
 
       // Deux ventes simultanées ne peuvent pas vendre le même dernier article.
-      const last = await call('manager', 'POST', '/products', { name: 'Dernier', price: 1, barcode: 'D1', stock: 1 });
-      const race = await Promise.all(
-        [1, 2].map(() =>
-          fetch(`${baseUrl}/sales`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token('cashier')}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              id: randomUUID(), discount: 0, paymentMethod: 'card',
-              createdAt: new Date().toISOString(), items: [{ productId: last.id, quantity: 1 }],
-            }),
-          }).then((response) => response.status),
-        ),
-      );
-      assert.deepEqual(race.sort(), [201, 409]);
+      const sellAtOnce = (productId, buyers) =>
+        Promise.all(
+          Array.from({ length: buyers }, () =>
+            fetch(`${baseUrl}/sales`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token('cashier')}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: randomUUID(), discount: 0, paymentMethod: 'card',
+                createdAt: new Date().toISOString(), items: [{ productId, quantity: 1 }],
+              }),
+            }).then((response) => response.status),
+          ),
+        );
+      // Plusieurs manches : un interblocage dépend de l'instant et peut passer inaperçu.
+      for (let round = 1; round <= 8; round += 1) {
+        const last = await call('manager', 'POST', '/products', {
+          name: `Dernier ${round}`, price: 1, barcode: `D${round}`, stock: 1,
+        });
+        assert.deepEqual((await sellAtOnce(last.id, 2)).sort(), [201, 409], `manche ${round}`);
+        assert.equal((await product(last.id)).stock, 0);
+      }
+      const plenty = await call('manager', 'POST', '/products', { name: 'Abondant', price: 1, barcode: 'D100', stock: 10 });
+      assert.deepEqual(await sellAtOnce(plenty.id, 4), [201, 201, 201, 201]);
+      assert.equal((await product(plenty.id)).stock, 6);
 
       // Bon de sortie : motif obligatoire.
       const exit = { type: 'exit', warehouseId: branchId, lines: [{ productId: legacy.id, quantity: 2 }] };

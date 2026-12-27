@@ -114,10 +114,15 @@ export class StockService implements OnModuleInit {
     return branchId;
   }
 
+  /**
+   * NO KEY UPDATE et non UPDATE : les lignes de vente ou d'achat déjà écrites dans la
+   * transaction tiennent un verrou de clé étrangère sur l'article. Avec UPDATE, deux
+   * ventes simultanées du même article s'interbloquent.
+   */
   async lockProduct(tx: Tx, companyId: string, productId: number): Promise<LockedProduct | null> {
     const rows = await tx.$queryRaw<LockedProduct[]>`
       SELECT "id", "name", "unit"::text AS "unit", "stock", "averageCost" FROM "Product"
-      WHERE "id" = ${productId} AND "companyId" = ${companyId} FOR UPDATE`;
+      WHERE "id" = ${productId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
     const product = rows[0];
     if (!product) return null;
     if (product.stock !== null) await this.adoptLegacyStock(tx, companyId, product);
