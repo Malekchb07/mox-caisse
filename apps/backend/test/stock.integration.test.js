@@ -129,6 +129,10 @@ test(
       const [ticket] = weighed.fiscalTickets;
       const printed = await call('manager', 'GET', `/fiscal/records/${ticket.recordId}/ticket`);
       assert.match(JSON.stringify(printed), /0\.350 kg x/);
+      // Papier étroit : le taux de TVA d'une ligne pesée n'est jamais coupé.
+      const narrow = await call('manager', 'GET', `/fiscal/records/${ticket.recordId}/ticket?width=32`);
+      assert.match(narrow.lines.join('\n'), /\(TVA \d+%\) +4\.375/);
+      assert.ok(narrow.lines.every((line) => line.length <= 32));
       // Une somme de petites pesées reste exacte au gramme.
       for (let index = 0; index < 3; index += 1) await sale([{ productId: cheese.id, quantity: 0.1 }]);
       assert.equal((await product(cheese.id)).stock, 4.35);

@@ -165,13 +165,15 @@ export function renderTicketLines(
   lines.push(justify('Article', 'Total TTC', width));
   for (const line of payload.lines) {
     lines.push(line.name.slice(0, width));
-    lines.push(
-      justify(
-        `  ${formatQuantity(line.quantity, line.unit)} x ${formatMillimes(line.unitPriceHtMillimes)} HT (TVA ${line.taxRate}%)`,
-        formatMillimes(lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity)),
-        width,
-      ),
-    );
+    const total = formatMillimes(lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity));
+    const price = `  ${formatQuantity(line.quantity, line.unit)} x ${formatMillimes(line.unitPriceHtMillimes)} HT`;
+    const rate = `(TVA ${line.taxRate}%)`;
+    if (`${price} ${rate} ${total}`.length <= width) {
+      lines.push(justify(`${price} ${rate}`, total, width));
+    } else {
+      // Papier étroit : le taux passe à la ligne plutôt que d'être coupé.
+      lines.push(price.slice(0, width), justify(`  ${rate}`, total, width));
+    }
   }
   lines.push(separator);
   if (payload.discountMillimes > 0) {
