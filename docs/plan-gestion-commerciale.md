@@ -1,0 +1,101 @@
+# Plan — de la caisse à la gestion commerciale
+
+**Date** : 2026-12-28. Complète [plan.md](./plan.md).
+
+L'arborescence fonctionnelle fournie (grande distribution tunisienne) sert de
+liste de besoins métier. Les écrans, les libellés, l'organisation et le code
+restent les nôtres : on ne reproduit ni l'interface ni les données d'un autre
+logiciel.
+
+## Où en est la solution
+
+| Domaine           | Existe                                                              | Manque principalement                                                                 |
+| ----------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Fichier de base   | Articles (prix, TVA, code-barres, photo, catégorie), caisses, rôles | Familles et groupes, prix d'achat et marge, unités et poids, touches directes, modes de paiement libres |
+| Stock             | Quantité par article, alertes, entrées, corrections, mouvements     | Stock par dépôt, transferts, inventaire, valorisation, stock à une date, production    |
+| Achats            | Fournisseurs, achat brouillon puis réception                        | Commande, livraison, facture, retour, avoir, règlements, échéancier, retenue à la source |
+| Ventes sur pièces | —                                                                   | Devis, commande, livraison, facture, avoir et leurs transformations                    |
+| Clients           | Fiche simple, historique lié aux ventes                             | Matricule fiscal, solde, crédit, acomptes, fidélité, bons d'achat, conventions          |
+| Caisse            | Ventes, tiroir, X, Z, plusieurs caisses, hors ligne mobile, journal fiscal | Retour partiel, paiement mixte, ticket restaurant, comptage par coupure, promotions, lots |
+| Restauration      | Tables, commandes, cuisine                                          | —                                                                                     |
+| Éditions          | Tickets et copies, rapports X et Z                                  | Étiquettes, codes-barres, journaux, TVA achats et ventes, export Excel                 |
+| Statistiques      | Tableau de bord simple                                              | Ventes par article, famille, caissier, heure, caisse ; comparatifs ; marges            |
+| E-commerce        | —                                                                   | Tout le domaine                                                                       |
+| Maintenance       | Audit fiscal, synchronisation                                       | Import et export Excel, traçabilité générale, sauvegarde, export comptable              |
+
+## Points du modèle à corriger d'abord
+
+Ces choix bloquent presque tous les domaines ci-dessus. Les changer plus tard
+obligerait à reprendre les écrans et les données déjà en place.
+
+1. **Le stock appartient à l'article, pas au dépôt.** Deux établissements
+   partagent aujourd'hui la même quantité.
+2. **Les quantités sont entières.** Impossible de vendre 0,350 kg au poids.
+3. **La catégorie est un simple texte.** Il faut des familles et sous-familles.
+4. **Aucun coût n'est gardé sur l'article ni sur la ligne vendue.** Les marges
+   passées ne pourraient pas être recalculées.
+5. **Trois modes de paiement figés, un seul par vente.**
+6. **Les montants commerciaux sont en virgule flottante**, alors que le journal
+   fiscal est en millimes. Il faut une seule règle d'arrondi.
+
+## Lots
+
+Chaque lot est livré avec ses tests, sa migration sans perte de données, une
+mise à jour en ligne et un nouvel installateur Windows.
+
+### Lot 1 — Socle articles et stock
+
+- Familles et sous-familles, unités (pièce, kg, litre), quantités décimales.
+- Prix d'achat, coût moyen pondéré, marge ; coût conservé sur chaque ligne vendue.
+- Dépôts, stock par dépôt, bons d'entrée, de sortie et de transfert.
+- Inventaire physique avec écarts et régularisation.
+- Import et export Excel des articles.
+
+**Terminé quand** : une vente au poids sort du bon dépôt, un transfert conserve
+le total, et l'inventaire ramène le stock à la quantité comptée.
+
+### Lot 2 — Caisse de magasin
+
+- Modes de paiement paramétrables, paiement mixte, ticket restaurant.
+- Retour partiel, promotions datées, touches directes, codes-barres de balance.
+- Comptage par coupure, écarts, versements vers la caisse centrale.
+
+**Terminé quand** : une vente payée en deux modes et retournée en partie donne
+un Z juste et un journal fiscal vérifié.
+
+### Lot 3 — Rapports et éditions
+
+- Ventes par article, famille, caissier, caisse, heure et jour ; annulations.
+- Comparatifs, marges, valeur du stock, stock à une date.
+- Journaux de TVA, étiquettes de gondole et codes-barres, export Excel.
+
+**Terminé quand** : les totaux des rapports égalent ceux des clôtures Z.
+
+### Lot 4 — Achats et fournisseurs
+
+- Commande, réception, livraison, facture, retour, avoir et transformations.
+- Règlements, avances, échéancier, solde fournisseur, dépenses.
+- Retenue à la source et préparation du fichier TEJ.
+
+### Lot 5 — Ventes sur pièces et crédit client
+
+- Devis, commande, livraison, facture, avoir et transformations.
+- Matricule fiscal, échéancier, acomptes, solde, traites, prix par convention.
+
+### Lot 6 — Fidélité
+
+- Carte, points, bons d'achat, crédit magasin, abonnements, notifications.
+
+### Lot 7 — E-commerce et logistique
+
+- Commandes en ligne, préparation, expédition, chauffeurs et véhicules.
+
+### Lot 8 — Exploitation
+
+- Sauvegarde et restauration, traçabilité des actions, export comptable, SMS et e-mail.
+
+## À confirmer avant les lots 4 et 5
+
+Taux et seuils de retenue à la source, droit de timbre, mentions des factures,
+format TEJ et règles de numérotation doivent être vérifiés dans les textes en
+vigueur et avec un expert-comptable avant d'être programmés.
