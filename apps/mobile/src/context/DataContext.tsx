@@ -58,6 +58,7 @@ import type {
   Product,
   SaleRecord,
 } from '../types';
+import { round3 } from '../utils/format';
 import { useAuth } from './AuthContext';
 import { syncSale } from '../utils/sales';
 
@@ -132,7 +133,7 @@ function applyPendingStock(products: Product[], sales: SaleRecord[]): Product[] 
   return products.map((product) => {
     const pendingQuantity = quantities.get(product.id);
     return pendingQuantity && typeof product.stock === 'number'
-      ? { ...product, stock: Math.max(0, product.stock - pendingQuantity) }
+      ? { ...product, stock: Math.max(0, round3(product.stock - pendingQuantity)) }
       : product;
   });
 }
@@ -388,6 +389,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         category: product.category,
         lowStockThreshold: product.lowStockThreshold,
         taxRate: product.taxRate,
+        unit: product.unit,
       },
       token,
     );
@@ -622,7 +624,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const updatedProducts = products.map((product) => {
         const soldQuantity = soldQuantities.get(product.id);
         return soldQuantity && typeof product.stock === 'number'
-          ? { ...product, stock: Math.max(0, product.stock - soldQuantity) }
+          ? { ...product, stock: Math.max(0, round3(product.stock - soldQuantity)) }
           : product;
       });
       setProducts(updatedProducts);
@@ -763,6 +765,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         name: item.productName,
         price: item.unitPrice,
         qty: item.quantity,
+        unit: item.unit,
         taxRate: item.taxRate,
       })),
       subtotal: sale.subtotal,

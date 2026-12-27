@@ -12,7 +12,7 @@ import type {
 } from '@caisse/types';
 
 import type { StockMovementEvent } from '@caisse/types';
-import type { Client, PaymentMethod, Product, SaleRecord } from '../src/types';
+import type { Client, PaymentMethod, Product, ProductUnit, SaleRecord } from '../src/types';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
@@ -57,7 +57,7 @@ export type LoginResponse = {
 
 export type ProductPayload = Pick<
   Product,
-  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold' | 'taxRate'
+  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold' | 'taxRate' | 'unit'
 >;
 export type ProductUpdatePayload = Omit<ProductPayload, 'stock'>;
 export type StockMovement = StockMovementEvent;
@@ -125,6 +125,7 @@ export type SaleResponse = {
     productName: string;
     unitPrice: number;
     quantity: number;
+    unit?: ProductUnit;
     lineTotal: number;
     taxRate?: number;
   }>;
@@ -575,6 +576,7 @@ export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRe
       name: item.productName,
       price: item.unitPrice,
       qty: item.quantity,
+      unit: item.unit,
       taxRate: item.taxRate,
     })),
     subtotal: sale.subtotal,

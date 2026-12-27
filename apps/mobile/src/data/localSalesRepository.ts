@@ -1,6 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 
 import type { Product, SaleItem, SaleRecord } from '../types';
+import { round3 } from '../utils/format';
 
 export type SaleSyncState = 'pending' | 'synced' | 'conflict';
 
@@ -78,7 +79,7 @@ function isSaleItemRecord(value: unknown): value is SaleItem {
     typeof item.price === 'number' &&
     Number.isFinite(item.price) &&
     typeof item.qty === 'number' &&
-    Number.isInteger(item.qty) &&
+    Number.isFinite(item.qty) &&
     item.qty > 0
   );
 }
@@ -313,7 +314,7 @@ export async function saveLocalSale(
           await database.runAsync(
             `UPDATE local_products SET product_json = ?, updated_at = ?
              WHERE company_id = ? AND product_id = ?;`,
-            JSON.stringify({ ...parsed, stock: Math.max(0, parsed.stock - quantity) }),
+            JSON.stringify({ ...parsed, stock: Math.max(0, round3(parsed.stock - quantity)) }),
             timestamp,
             scope.companyId,
             productId,

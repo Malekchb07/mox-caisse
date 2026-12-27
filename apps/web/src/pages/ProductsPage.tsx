@@ -1,5 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { STOCK_MOVEMENT_LABELS, type ProductUnit } from '@caisse/types';
+
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
 import {
@@ -17,12 +19,15 @@ import {
   updateProduct,
   uploadProductImage,
 } from '../lib/api';
+import { formatQuantity, quantityStep, UNIT_LABELS } from '../lib/quantity';
+import { FamiliesPanel, ImportExportPanel } from './ProductsTools';
 
 const EMPTY_PRODUCT: ProductInput = {
   name: '',
   price: 0,
   barcode: '',
   category: '',
+  unit: 'piece',
   stock: 0,
   lowStockThreshold: 5,
   taxRate: 19,
@@ -34,6 +39,13 @@ const VAT_RATE_OPTIONS = [
   { value: 7, label: '7 %' },
   { value: 0, label: '0 % — exonéré' },
 ];
+
+/** Marge sur le prix de vente hors taxes, au coût moyen. */
+function marginLabel(product: Product): string {
+  if (product.averageCost == null) return '—';
+  const net = product.price / (1 + product.taxRate / 100);
+  return `${(((net - product.averageCost) / net) * 100).toFixed(1).replace('.', ',')} %`;
+}
 
 export function ProductsPage() {
   const { token } = useAuth();
@@ -129,6 +141,8 @@ export function ProductsPage() {
       price: product.price,
       barcode: product.barcode,
       category: product.category ?? '',
+      unit: product.unit,
+      purchasePrice: product.purchasePrice,
       stock: product.stock,
       lowStockThreshold: product.lowStockThreshold,
       taxRate: product.taxRate ?? 19,
@@ -179,18 +193,24 @@ export function ProductsPage() {
     };
 
     try {
-      if (Math.round(payload.price * 1000) !== payload.price * 1000) {
+      if (Math.round(payload.price * 1000) / 1000 !== payload.price) {
         throw new Error('Le prix ne peut pas dépasser 3 décimales (millimes).');
       }
-      if (!Number.isInteger(payload.lowStockThreshold) || payload.lowStockThreshold < 0) {
-        throw new Error('Le seuil d’alerte doit être un entier positif ou nul.');
+      const validQuantity = (value: number) =>
+        payload.unit === 'piece'
+          ? Number.isInteger(value)
+          : Number.isFinite(value) && Math.round(value * 1000) / 1000 === value;
+      const quantityRule =
+        payload.unit === 'piece' ? 'un nombre entier' : 'un nombre de 3 décimales au plus';
+      if (!(payload.lowStockThreshold >= 0)) {
+        throw new Error('Le seuil d’alerte doit être positif ou nul.');
       }
-      if (payload.stock !== null && (!Number.isInteger(payload.stock) || payload.stock < 0)) {
-        throw new Error('Le stock doit être un entier positif ou nul.');
+      if (payload.stock !== null && (!validQuantity(payload.stock) || payload.stock < 0)) {
+        throw new Error(`Le stock doit être ${quantityRule}, positif ou nul.`);
       }
       const entryQuantity = stockEntry.trim() ? Number(stockEntry) : 0;
-      if (stockEntry.trim() && (!Number.isInteger(entryQuantity) || entryQuantity <= 0)) {
-        throw new Error('La quantité ajoutée doit être un entier supérieur à zéro.');
+      if (stockEntry.trim() && (!validQuantity(entryQuantity) || entryQuantity <= 0)) {
+        throw new Error(`La quantité ajoutée doit être ${quantityRule}, supérieur à zéro.`);
       }
       const stockChanged = Boolean(editing && payload.stock !== editing.stock);
       if (stockChanged && payload.stock === null) {
@@ -323,9 +343,9 @@ export function ProductsPage() {
           <small>Seuil configuré par produit</small>
         </article>
         <article className="metric-card">
-          <span>Catégories</span>
+          <span>Familles</span>
           <strong>{new Set(products.map((p) => p.category).filter(Boolean)).size}</strong>
-          <small>Catégories utilisées</small>
+          <small>Familles utilisées</small>
         </article>
       </section>
 
@@ -354,8 +374,12 @@ export function ProductsPage() {
                 {stockAlerts.map((product) => (
                   <tr key={product.id}>
                     <td>{product.name}</td>
-                    <td>{product.stock === 0 ? 'Rupture' : product.stock}</td>
-                    <td>{product.lowStockThreshold}</td>
+                    <td>
+                      {product.stock === 0
+                        ? 'Rupture'
+                        : formatQuantity(product.stock ?? 0, product.unit)}
+                    </td>
+                    <td>{formatQuantity(product.lowStockThreshold, product.unit)}</td>
                     <td>
                       <button
                         type="button"
@@ -405,8 +429,9 @@ export function ProductsPage() {
                 <tr>
                   <th>Produit</th>
                   <th>Code-barres</th>
-                  <th>Catégorie</th>
-                  <th>Prix</th>
+                  <th>Famille</th>
+                  <th>Prix TTC</th>
+                  {canAdjustStock ? <th>Marge HT</th> : null}
                   <th>Stock</th>
                   <th>
                     <span className="sr-only">Actions</span>
@@ -433,6 +458,7 @@ export function ProductsPage() {
                       <td className="cell-muted">{product.barcode}</td>
                       <td>{product.category || <span className="cell-muted">—</span>}</td>
                       <td className="price-cell">{product.price.toFixed(3)} TND</td>
+                      {canAdjustStock ? <td>{marginLabel(product)}</td> : null}
                       <td>
                         {product.stock === null ? (
                           <span className="stock-pill stock-untracked">Non suivi</span>
@@ -440,9 +466,16 @@ export function ProductsPage() {
                           <span
                             className={`stock-pill ${product.stock <= product.lowStockThreshold ? 'stock-low' : 'stock-ok'}`}
                           >
-                            {product.stock} en stock
+                            {formatQuantity(product.stock, product.unit)} en stock
                           </span>
                         )}
+                        {product.totalStock !== undefined &&
+                        product.totalStock !== product.stock ? (
+                          <small className="cell-muted">
+                            {' '}
+                            {formatQuantity(product.totalStock ?? 0, product.unit)} au total
+                          </small>
+                        ) : null}
                       </td>
                       <td>
                         <div className="row-actions">
@@ -470,7 +503,7 @@ export function ProductsPage() {
                 })}
                 {!filteredProducts.length && !error ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={canAdjustStock ? 7 : 6}>
                       <div className="empty-state">
                         {products.length
                           ? 'Aucun produit ne correspond à la recherche.'
@@ -484,6 +517,13 @@ export function ProductsPage() {
           </div>
         )}
       </section>
+
+      {canAdjustStock ? (
+        <>
+          <FamiliesPanel onChanged={() => void loadProducts()} />
+          <ImportExportPanel onImported={() => void loadProducts()} />
+        </>
+      ) : null}
 
       {formOpen ? (
         <div
@@ -539,11 +579,47 @@ export function ProductsPage() {
                 </select>
               </label>
               <label>
-                Stock
+                Vendu
+                <select
+                  value={form.unit}
+                  onChange={(event) =>
+                    setForm({ ...form, unit: event.target.value as ProductUnit })
+                  }
+                >
+                  {Object.entries(UNIT_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {canAdjustStock ? (
+                <label>
+                  Prix d’achat HT (TND)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={form.purchasePrice ?? ''}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        purchasePrice:
+                          event.target.value === '' ? null : Number(event.target.value),
+                      })
+                    }
+                  />
+                  {editing?.averageCost != null ? (
+                    <small>Coût moyen : {editing.averageCost.toFixed(3)} TND</small>
+                  ) : null}
+                </label>
+              ) : null}
+              <label>
+                Stock du magasin
                 <input
                   type="number"
                   min="0"
-                  step="1"
+                  step={quantityStep(form.unit)}
                   value={form.stock ?? ''}
                   placeholder="Non suivi"
                   onChange={(event) =>
@@ -560,7 +636,7 @@ export function ProductsPage() {
                 <input
                   type="number"
                   min="0"
-                  step="1"
+                  step={quantityStep(form.unit)}
                   value={form.lowStockThreshold}
                   onChange={(event) =>
                     setForm({ ...form, lowStockThreshold: Number(event.target.value) })
@@ -570,11 +646,11 @@ export function ProductsPage() {
               {editing && canAdjustStock ? (
                 <>
                   <label>
-                    Entrée de stock (unités)
+                    Entrée de stock
                     <input
                       type="number"
-                      min="1"
-                      step="1"
+                      min={quantityStep(form.unit)}
+                      step={quantityStep(form.unit)}
                       value={stockEntry}
                       onChange={(event) => setStockEntry(event.target.value)}
                     />
@@ -599,12 +675,21 @@ export function ProductsPage() {
                 />
               </label>
               <label>
-                Catégorie
+                Famille
                 <input
+                  list="product-families"
+                  maxLength={100}
                   value={form.category ?? ''}
                   onChange={(event) => setForm({ ...form, category: event.target.value })}
                   placeholder="Ex. Boissons"
                 />
+                <datalist id="product-families">
+                  {[...new Set(products.map((product) => product.category).filter(Boolean))].map(
+                    (name) => (
+                      <option key={name} value={name ?? ''} />
+                    ),
+                  )}
+                </datalist>
               </label>
               <label className="form-wide">
                 Photo du produit
@@ -635,15 +720,10 @@ export function ProductsPage() {
                       return (
                         <li key={movement.id}>
                           {new Date(movement.createdAt).toLocaleString('fr-FR')} ·{' '}
-                          {movement.reason === 'sale'
-                            ? 'Vente'
-                            : movement.reason === 'entry'
-                              ? 'Entrée'
-                              : movement.reason === 'correction'
-                                ? 'Correction'
-                                : 'Retour'}{' '}
-                          · {movement.quantityDelta > 0 ? '+' : ''}
-                          {movement.quantityDelta}
+                          {STOCK_MOVEMENT_LABELS[movement.reason]} ·{' '}
+                          {movement.quantityDelta > 0 ? '+' : ''}
+                          {formatQuantity(movement.quantityDelta, editing.unit)}
+                          {movement.warehouse ? ` · ${movement.warehouse.name}` : ''}
                           {movement.note ? ` · ${movement.note}` : ''}
                           {userName || movement.user?.email
                             ? ` · ${userName || movement.user?.email}`

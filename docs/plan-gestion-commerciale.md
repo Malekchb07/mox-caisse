@@ -43,7 +43,7 @@ obligerait à reprendre les écrans et les données déjà en place.
 Chaque lot est livré avec ses tests, sa migration sans perte de données, une
 mise à jour en ligne et un nouvel installateur Windows.
 
-### Lot 1 — Socle articles et stock
+### Lot 1 — Socle articles et stock (réalisé le 28/12/2026)
 
 - Familles et sous-familles, unités (pièce, kg, litre), quantités décimales.
 - Prix d'achat, coût moyen pondéré, marge ; coût conservé sur chaque ligne vendue.
@@ -53,6 +53,16 @@ mise à jour en ligne et un nouvel installateur Windows.
 
 **Terminé quand** : une vente au poids sort du bon dépôt, un transfert conserve
 le total, et l'inventaire ramène le stock à la quantité comptée.
+
+À savoir :
+
+- Mise à jour d'une base existante : `prisma db push`, puis démarrage du serveur,
+  qui crée les dépôts, les familles et les coûts manquants.
+- Avec plusieurs établissements, tout le stock existant arrive dans le dépôt du
+  premier : répartir ensuite par des bons de transfert.
+- L'import et l'export se font en CSV (lisible par Excel), pas en `.xlsx`.
+- La vente au poids se saisit sur la caisse mobile ; les tables de restaurant
+  restent en quantités entières, et la caisse web n'existe pas encore.
 
 ### Lot 2 — Caisse de magasin
 

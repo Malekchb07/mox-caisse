@@ -1,8 +1,22 @@
-import type { SaleRecord } from '../types/index';
+import type { ProductUnit, SaleRecord } from '../types/index';
 
 export const LOW_STOCK_THRESHOLD = 5;
 
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
+/** Total d'une ligne au millime, calculé comme le serveur (quantité en millièmes). */
+export const lineTotal = (price: number, qty: number) =>
+  Math.round((Math.round(price * 1000) * Math.round(qty * 1000)) / 1000) / 1000;
+export const UNIT_SYMBOLS: Record<ProductUnit, string> = {
+  piece: 'unité',
+  kg: 'kg',
+  litre: 'L',
+  metre: 'm',
+};
+export const isMeasured = (unit?: ProductUnit) => unit !== undefined && unit !== 'piece';
+export const formatQty = (qty: number, unit?: ProductUnit) =>
+  unit !== undefined && unit !== 'piece'
+    ? `${qty.toFixed(3).replace('.', ',')} ${UNIT_SYMBOLS[unit]}`
+    : String(round3(qty)).replace('.', ',');
 export const formatTND = (n: number) => `${n.toFixed(3)} TND`;
 export const parseDecimal = (value: string) => parseFloat(value.replace(',', '.'));
 export const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -48,7 +62,9 @@ export function buildReceiptText(sale: SaleRecord, companyName: string) {
     formatDateTime(sale.date),
     `Client : ${sale.customer}`,
     '--------------------------------',
-    ...sale.items.map((i) => `${i.qty} x ${i.name}  ${(i.price * i.qty).toFixed(3)}`),
+    ...sale.items.map(
+      (i) => `${formatQty(i.qty, i.unit)} x ${i.name}  ${lineTotal(i.price, i.qty).toFixed(3)}`,
+    ),
     '--------------------------------',
   ];
   if (sale.discount) {

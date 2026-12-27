@@ -20,6 +20,7 @@ import {
   receivePurchase,
   Supplier,
 } from '../lib/api';
+import { quantityStep } from '../lib/quantity';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -160,6 +161,8 @@ export function OperationsPage() {
     }, 'Fournisseur ajouté.');
   };
 
+  const unitOf = (productId: string) =>
+    products.find((product) => String(product.id) === productId)?.unit;
   const updatePurchaseLine = (index: number, patch: Partial<PurchaseLineDraft>) => {
     setPurchaseLines((current) =>
       current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)),
@@ -513,15 +516,15 @@ export function OperationsPage() {
                 Quantité
                 <input
                   type="number"
-                  min="1"
-                  step="1"
+                  min={quantityStep(unitOf(line.productId))}
+                  step={quantityStep(unitOf(line.productId))}
                   required
                   value={line.quantity}
                   onChange={(event) => updatePurchaseLine(index, { quantity: event.target.value })}
                 />
               </label>
               <label>
-                Coût unitaire (TND)
+                Coût unitaire HT (TND)
                 <input
                   type="number"
                   min="0.001"

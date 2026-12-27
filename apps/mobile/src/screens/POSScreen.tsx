@@ -23,7 +23,17 @@ import { useAuth, useWorkspace } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
-import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
+import {
+  formatQty,
+  formatTND,
+  isLowStock,
+  isMeasured,
+  isToday,
+  lineTotal,
+  parseDecimal,
+  round3,
+  UNIT_SYMBOLS,
+} from '../utils/format';
 import { createTrainingTicket, deviceRegisterId, getProductImageUrl } from '../../lib/api';
 import { printSaleReceipt } from '../printing/printReceipt';
 import { useSettingsStore } from '../state/settingsStore';
@@ -58,6 +68,8 @@ export default function POSScreen() {
   const deviceRegister = useSettingsStore((state) => state.register);
   const registerLabel =
     deviceRegister && deviceRegister.branchId === workspace.branch.id ? deviceRegister.name : null;
+  const [weighing, setWeighing] = useState<Product | null>(null);
+  const [weightInput, setWeightInput] = useState('');
   const [clock, setClock] = useState(() => new Date());
   const searchRef = useRef<TextInput>(null);
 
@@ -106,9 +118,10 @@ export default function POSScreen() {
     [sales],
   );
   const pendingSales = useMemo(() => sales.filter((sale) => sale.synced === false).length, [sales]);
-  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.qty, 0), [cart]);
+  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + (isMeasured(item.unit) ? 1 : item.qty), 0),
+    [cart]);
   const subtotal = useMemo(
-    () => round3(cart.reduce((sum, item) => sum + item.price * item.qty, 0)),
+    () => round3(cart.reduce((sum, item) => sum + lineTotal(item.price, item.qty), 0)),
     [cart],
   );
 
@@ -125,7 +138,40 @@ export default function POSScreen() {
   const hasReceived = method === 'Cash' && !Number.isNaN(receivedValue);
   const change = hasReceived ? round3(receivedValue - total) : null;
 
+  const openWeighing = (product: Product) => {
+    const inCart = cart.find((item) => item.id === product.id)?.qty;
+    setWeightInput(inCart ? String(inCart).replace('.', ',') : '');
+    setWeighing(product);
+  };
+
+  const weight = parseDecimal(weightInput);
+  const confirmWeight = () => {
+    if (!weighing) return;
+    const qty = round3(weight);
+    if (!(qty > 0)) {
+      Alert.alert('Quantité invalide', 'Saisissez une quantité supérieure à zéro.');
+      return;
+    }
+    if (typeof weighing.stock === 'number' && qty > weighing.stock) {
+      Alert.alert(
+        'Stock insuffisant',
+        `Il ne reste que ${formatQty(weighing.stock, weighing.unit)} de ${weighing.name}.`,
+      );
+      return;
+    }
+    setCart((current) =>
+      current.some((item) => item.id === weighing.id)
+        ? current.map((item) => (item.id === weighing.id ? { ...item, qty } : item))
+        : [...current, { ...weighing, qty }],
+    );
+    setWeighing(null);
+  };
+
   const addToCart = (product: Product) => {
+    if (isMeasured(product.unit)) {
+      openWeighing(product);
+      return;
+    }
     const inCart = cart.find((item) => item.id === product.id)?.qty ?? 0;
     if (typeof product.stock === 'number' && inCart >= product.stock) {
       Alert.alert('Stock insuffisant', `Il ne reste que ${product.stock} × ${product.name}.`);
@@ -212,6 +258,7 @@ export default function POSScreen() {
         name: item.name,
         price: item.price,
         qty: item.qty,
+        unit: item.unit,
         taxRate: item.taxRate,
       })),
       subtotal,
@@ -362,17 +409,36 @@ export default function POSScreen() {
                   {item.name}
                 </Text>
                 <Text style={{ color: colors.textSecondary, marginTop: 3 }}>
-                  {formatTND(item.price)} / unité
+                  {formatTND(item.price)} / {UNIT_SYMBOLS[item.unit ?? 'piece']}
                 </Text>
               </View>
-              <QtyStepper
-                qty={item.qty}
-                onMinus={() => updateQty(item.id, -1)}
-                onPlus={() => updateQty(item.id, 1)}
-              />
+              {isMeasured(item.unit) ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Modifier la quantité de ${item.name}`}
+                  onPress={() => openWeighing(item)}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    borderRadius: 22,
+                    backgroundColor: colors.border,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+                    {formatQty(item.qty, item.unit)}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <QtyStepper
+                  qty={item.qty}
+                  onMinus={() => updateQty(item.id, -1)}
+                  onPlus={() => updateQty(item.id, 1)}
+                />
+              )}
               <View style={{ width: 88, alignItems: 'flex-end' }}>
                 <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>
-                  {formatTND(item.price * item.qty)}
+                  {formatTND(lineTotal(item.price, item.qty))}
                 </Text>
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -820,9 +886,9 @@ export default function POSScreen() {
                             ) : typeof product.stock !== 'number' ? (
                               <Badge label="Stock non suivi" />
                             ) : lowStock ? (
-                              <Badge label={`Stock faible (${product.stock})`} kind="warning" />
+                              <Badge label={`Stock faible (${formatQty(product.stock, product.unit)})`} kind="warning" />
                             ) : (
-                              <Badge label={`En stock (${product.stock})`} kind="success" />
+                              <Badge label={`En stock (${formatQty(product.stock, product.unit)})`} kind="success" />
                             )}
                           </View>
                         </TouchableOpacity>
@@ -901,6 +967,75 @@ export default function POSScreen() {
           setPickerOpen(false);
         }}
       />
+      <Modal
+        visible={weighing !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWeighing(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+          }}
+        >
+          <View style={[s.card, { width: '100%', maxWidth: 380 }]}>
+            <Text style={s.sectionTitle}>{weighing?.name}</Text>
+            <Text style={{ color: colors.textSecondary, marginBottom: 10 }}>
+              {formatTND(weighing?.price ?? 0)} / {UNIT_SYMBOLS[weighing?.unit ?? 'piece']}
+              {typeof weighing?.stock === 'number'
+                ? ` · ${formatQty(weighing.stock, weighing.unit)} en stock`
+                : ''}
+            </Text>
+            <TextInput
+              style={[s.input, { fontSize: 24, fontWeight: '700' }]}
+              placeholder={`Quantité en ${UNIT_SYMBOLS[weighing?.unit ?? 'piece']} (ex. 0,350)`}
+              accessibilityLabel="Quantité pesée ou mesurée"
+              value={weightInput}
+              onChangeText={setWeightInput}
+              onSubmitEditing={confirmWeight}
+              keyboardType="decimal-pad"
+              autoFocus
+            />
+            <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
+              {formatTND(weight > 0 ? lineTotal(weighing?.price ?? 0, round3(weight)) : 0)}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => setWeighing(null)}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.border,
+                }}
+              >
+                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>Annuler</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={confirmWeight}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.primary,
+                }}
+              >
+                <Text style={{ color: '#fff', fontWeight: '800' }}>Valider</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <ReceiptModal
         sale={lastSale}
         companyName={workspace.company.name}

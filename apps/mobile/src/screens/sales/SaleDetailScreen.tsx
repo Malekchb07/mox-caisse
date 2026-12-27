@@ -21,7 +21,7 @@ import { useSettingsStore } from '../../state/settingsStore';
 import { useData } from '../../context/DataContext';
 import type { SalesStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { buildReceiptText, formatDateTime, formatTND } from '../../utils/format';
+import { buildReceiptText, formatDateTime, formatQty, formatTND, lineTotal } from '../../utils/format';
 
 type Rte = RouteProp<SalesStackParamList, 'SaleDetail'>;
 
@@ -138,10 +138,10 @@ export default function SaleDetailScreen() {
               }}
             >
               <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
-                {item.qty} × {item.name}
+                {formatQty(item.qty, item.unit)} × {item.name}
               </Text>
               <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
-                {formatTND(item.price * item.qty)}
+                {formatTND(lineTotal(item.price, item.qty))}
               </Text>
             </View>
           ))}

@@ -117,6 +117,17 @@ export type StockMovementReason =
   | 'transfer'
   | 'inventory';
 
+export const STOCK_MOVEMENT_LABELS: Record<StockMovementReason, string> = {
+  sale: 'Vente',
+  entry: 'Entrée',
+  correction: 'Correction',
+  return: 'Retour',
+  purchase: 'Achat',
+  exit: 'Sortie',
+  transfer: 'Transfert',
+  inventory: 'Inventaire',
+};
+
 export interface StockMovementEvent {
   id: string;
   companyId: CompanyId;

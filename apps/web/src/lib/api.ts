@@ -3,6 +3,7 @@ import type {
   FiscalTicket,
   FiscalTicketRef,
   KitchenTicketEvent,
+  ProductUnit,
   SaleEvent,
   SalePageEvent,
   SessionWorkspace,
@@ -22,6 +23,13 @@ export type Product = {
   price: number;
   barcode: string;
   category: string | null;
+  familyId?: string | null;
+  unit: ProductUnit;
+  /** Prix d'achat et coût moyen hors taxes : envoyés aux responsables seulement. */
+  purchasePrice?: number | null;
+  averageCost?: number | null;
+  /** Quantité au magasin de l'utilisateur ; `totalStock` couvre tous les dépôts. */
+  totalStock?: number | null;
   stock: number | null;
   lowStockThreshold: number;
   /** Taux de TVA (%) ; le prix est TTC. */
@@ -29,7 +37,7 @@ export type Product = {
   imageUrl: string | null;
 };
 
-export type ProductInput = Omit<Product, 'id' | 'imageUrl'>;
+export type ProductInput = Omit<Product, 'id' | 'imageUrl' | 'averageCost' | 'totalStock' | 'familyId'>;
 export type ProductUpdateInput = Omit<ProductInput, 'stock'>;
 export type StockMovement = StockMovementEvent;
 export type StockAdjustmentInput = {
@@ -322,7 +330,7 @@ export function getActiveRegisterId() {
 
 export const registerStorageKey = (branchId: string) => `caisse.register.${branchId}`;
 
-async function apiRequest<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -350,6 +358,20 @@ async function apiRequest<T>(path: string, token: string, init: RequestInit = {}
     throw new Error(message || `Erreur API (${response.status})`);
   }
 
+  return response;
+}
+
+/** Téléchargement d'un fichier produit par le serveur. */
+export async function apiBlob(path: string, token: string): Promise<Blob> {
+  return (await apiFetch(path, token)).blob();
+}
+
+export async function apiRequest<T>(
+  path: string,
+  token: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await apiFetch(path, token, init);
   if (response.status === 204) return undefined as T;
   // Une réponse « null » (ex. aucun tiroir ouvert) arrive avec un corps vide.
   const text = await response.text();

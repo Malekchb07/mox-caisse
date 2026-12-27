@@ -5,7 +5,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Badge, FilterChips } from '../../components/ui';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { PERIODS, formatTND, inPeriod, type Period } from '../../utils/format';
+import {
+  PERIODS,
+  formatQty,
+  formatTND,
+  inPeriod,
+  lineTotal,
+  round3,
+  type Period,
+} from '../../utils/format';
 
 function Bar({ ratio }: { ratio: number }) {
   return (
@@ -75,8 +83,8 @@ export default function ReportsScreen() {
       sale.items.forEach((item) => {
         const current = map.get(item.name) ?? { qty: 0, revenue: 0 };
         map.set(item.name, {
-          qty: current.qty + item.qty,
-          revenue: current.revenue + item.price * item.qty,
+          qty: round3(current.qty + item.qty),
+          revenue: round3(current.revenue + lineTotal(item.price, item.qty)),
         });
       }),
     );
@@ -203,7 +211,7 @@ export default function ReportsScreen() {
                 }}
               >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
-                  {name} × {data.qty}
+                  {name} × {formatQty(data.qty)}
                 </Text>
                 <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
                   {formatTND(data.revenue)}
@@ -234,7 +242,11 @@ export default function ReportsScreen() {
               >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>{p.name}</Text>
                 <Badge
-                  label={(p.stock ?? 0) <= 0 ? 'Rupture' : `${p.stock} restant(s)`}
+                  label={
+                    (p.stock ?? 0) <= 0
+                      ? 'Rupture'
+                      : `${formatQty(p.stock ?? 0, p.unit)} restant(s)`
+                  }
                   kind={(p.stock ?? 0) <= 0 ? 'danger' : 'warning'}
                 />
               </View>

@@ -3,6 +3,7 @@ import { createBrowserRouter } from 'react-router-dom';
 import { RequireAuth, RequireModule } from './auth/RequireAuth';
 import { DashboardPage } from './pages/DashboardPage';
 import { FiscalPage } from './pages/FiscalPage';
+import { StockPage } from './pages/StockPage';
 import { TicketPrintPage } from './pages/TicketPrintPage';
 import { AdminPage } from './pages/AdminPage';
 import { KitchenPage } from './pages/KitchenPage';
@@ -45,6 +46,14 @@ export const router = createBrowserRouter([
         <RequireModule module="catalog.products">
           <ProductsPage />
         </RequireModule>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/stock',
+    element: (
+      <RequireAuth>
+        <StockPage />
       </RequireAuth>
     ),
   },

@@ -1,5 +1,7 @@
 import type { DiningTableEvent, FiscalTicketRef, KitchenTicketEvent } from '@caisse/types';
 
+export type ProductUnit = 'piece' | 'kg' | 'litre' | 'metre';
+
 export type Product = {
   id: number;
   name: string;
@@ -10,6 +12,8 @@ export type Product = {
   lowStockThreshold?: number;
   /** Taux de TVA (%) ; le prix est TTC. */
   taxRate?: number;
+  /** Absent des catalogues enregistrés avant la vente au poids : à la pièce. */
+  unit?: ProductUnit;
   imageUrl?: string | null;
 };
 
@@ -22,6 +26,7 @@ export type SaleItem = {
   name: string;
   price: number;
   qty: number;
+  unit?: ProductUnit;
   /** Taux de TVA au moment de la vente (instantané). */
   taxRate?: number;
 };

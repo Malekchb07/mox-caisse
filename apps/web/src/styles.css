@@ -1186,3 +1186,21 @@ tbody tr:last-child td {
   border-color: #f79009;
   background: #fffaeb;
 }
+
+.form-grid label select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 9px 11px;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #28334a;
+  font-size: 12px;
+}
+
+.stock-line {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  align-items: end;
+  margin-top: 13px;
+}
