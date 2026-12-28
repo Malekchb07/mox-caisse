@@ -14,17 +14,28 @@ import { Badge, EmptyState, FilterChips } from '../../components/ui';
 import { useData } from '../../context/DataContext';
 import type { SalesStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import type { PaymentMethod } from '../../types';
-import { PERIODS, formatTND, inPeriod, type Period } from '../../utils/format';
+import {
+  formatTND,
+  inPeriod,
+  paymentLabel,
+  PERIODS,
+  saleNet,
+  salePayments,
+  type Period,
+} from '../../utils/format';
 
 type Nav = NativeStackNavigationProp<SalesStackParamList, 'SalesHistory'>;
 
-const METHOD_FILTERS: Array<PaymentMethod | 'Tous'> = ['Tous', 'Cash', 'Carte', 'Mobile'];
 
 export default function SalesHistoryScreen() {
   const navigation = useNavigation<Nav>();
   const { sales, salesError, salesLoading, refreshSales } = useData();
-  const [method, setMethod] = useState<(typeof METHOD_FILTERS)[number]>('Tous');
+  const [method, setMethod] = useState('Tous');
+  // Modes réellement utilisés : un mode renommé ou désactivé reste filtrable.
+  const methods = useMemo(
+    () => ['Tous', ...new Set(sales.flatMap((sale) => salePayments(sale).map((part) => part.label)))],
+    [sales],
+  );
   const [period, setPeriod] = useState<Period>("Aujourd'hui");
   const [search, setSearch] = useState('');
 
@@ -32,7 +43,7 @@ export default function SalesHistoryScreen() {
     const q = search.trim().toLowerCase();
     return sales
       .filter((sale) => inPeriod(sale.date, period))
-      .filter((sale) => method === 'Tous' || sale.paymentMethod === method)
+      .filter((sale) => method === 'Tous' || salePayments(sale).some((part) => part.label === method))
       .filter(
         (sale) => !q || sale.customer.toLowerCase().includes(q) || String(sale.id).includes(q),
       )
@@ -43,7 +54,7 @@ export default function SalesHistoryScreen() {
     () =>
       filtered
         .filter((sale) => sale.status !== 'refunded' && sale.status !== 'cancelled')
-        .reduce((sum, sale) => sum + sale.total, 0),
+        .reduce((sum, sale) => sum + saleNet(sale), 0),
     [filtered],
   );
 
@@ -67,7 +78,7 @@ export default function SalesHistoryScreen() {
           autoCapitalize="none"
         />
         <FilterChips options={PERIODS} value={period} onChange={setPeriod} />
-        <FilterChips options={METHOD_FILTERS} value={method} onChange={setMethod} />
+        <FilterChips options={methods} value={method} onChange={setMethod} />
         <View
           style={[
             s.card,
@@ -107,10 +118,16 @@ export default function SalesHistoryScreen() {
                     {item.customer}
                   </Text>
                   <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
-                    {item.time} • {item.paymentMethod}
+                    {item.time} • {paymentLabel(item)}
                   </Text>
                   <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
                     {refunded ? <Badge label="Remboursée" kind="danger" /> : null}
+                    {!refunded && item.refundedAmount ? (
+                      <Badge
+                        label={`Retour partiel : ${formatTND(item.refundedAmount)}`}
+                        kind="warning"
+                      />
+                    ) : null}
                     {cancelled ? <Badge label="Annulée" kind="danger" /> : null}
                     {item.synced === false ? (
                       <Badge label="Non synchronisée" kind="warning" />

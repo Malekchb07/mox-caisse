@@ -6,13 +6,15 @@ import type {
   FiscalTicketRef,
   HospitalityOrderEvent,
   KitchenTicketEvent,
+  PaymentKind,
+  PosConfig,
   SaleEvent,
   SalePageEvent,
   SessionWorkspace,
 } from '@caisse/types';
 
 import type { StockMovementEvent } from '@caisse/types';
-import type { Client, PaymentMethod, Product, ProductUnit, SaleRecord } from '../src/types';
+import type { Client, Product, SaleRecord } from '../src/types';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
@@ -76,7 +78,9 @@ export type CreateSalePayload = {
   customerName: string;
   customerId?: number;
   discount: number;
-  paymentMethod: 'cash' | 'card' | 'mobile';
+  /** Ancienne forme, pour les ventes hors ligne d'avant le paiement mixte. */
+  paymentMethod?: PaymentKind;
+  payments?: Array<{ code: string; amount: number; reference?: string }>;
   amountReceived?: number;
   createdAt: string;
   /** Caisse du moment de la vente (une vente hors ligne la garde à la synchronisation). */
@@ -99,38 +103,7 @@ export type SaleCatalogConflict = {
   reason: 'product_deleted' | 'catalog_changed';
 };
 
-export type SaleResponse = {
-  id: string;
-  companyId: string;
-  branchId: string;
-  customerName: string;
-  customerId?: number | null;
-  subtotal: number;
-  discount: number;
-  amount: number;
-  currency: string;
-  paymentMethod: 'cash' | 'card' | 'mobile';
-  amountReceived?: number | null;
-  change?: number | null;
-  status: 'pending' | 'completed' | 'cancelled';
-  refund?: {
-    amount: number;
-    reason: string;
-    userId: string;
-    createdAt: string;
-  };
-  createdAt: string;
-  items: Array<{
-    productId: number | null;
-    productName: string;
-    unitPrice: number;
-    quantity: number;
-    unit?: ProductUnit;
-    lineTotal: number;
-    taxRate?: number;
-  }>;
-  fiscalTickets?: FiscalTicketRef[];
-};
+export type SaleResponse = SaleEvent;
 
 export type ClientPayload = Pick<Client, 'name' | 'phone' | 'email'>;
 
@@ -447,26 +420,47 @@ export async function updateKitchenTicket(
 
 export async function closeHospitalityOrder(
   orderId: string,
-  paymentMethod: 'cash' | 'card' | 'mobile',
+  payment: Pick<CreateSalePayload, 'payments' | 'amountReceived'>,
   token: string,
 ): Promise<SaleEvent> {
   const response = await fetchApi(`/hospitality/orders/${encodeURIComponent(orderId)}/close`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentMethod }),
+    body: JSON.stringify(payment),
   });
   if (!response.ok) throw await readApiError(response, 'Impossible d’encaisser la commande.');
   return response.json() as Promise<SaleEvent>;
 }
 
-export async function refundSale(id: string, reason: string, token: string): Promise<SaleResponse> {
+export type RefundPayload = {
+  id: string;
+  reason: string;
+  lines: Array<{ itemId: string; quantity: number; restock: boolean }>;
+  /** Mode dans lequel tout est rendu ; absent, ceux de la vente. */
+  paymentCode?: string;
+};
+
+export async function getPosConfig(token: string): Promise<PosConfig> {
+  const response = await fetchApi('/pos/config', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Réglages de caisse indisponibles.');
+  return response.json() as Promise<PosConfig>;
+}
+
+export async function refundSale(
+  id: string,
+  input: RefundPayload,
+  token: string,
+): Promise<SaleResponse> {
   const response = await fetchApi(`/sales/${encodeURIComponent(id)}/refunds`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify(input),
   });
   if (!response.ok) throw await readApiError(response, 'Impossible de rembourser la vente.');
   return response.json() as Promise<SaleResponse>;
@@ -563,8 +557,6 @@ async function postSale(
 }
 
 export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRecord {
-  const paymentMethod: PaymentMethod =
-    sale.paymentMethod === 'cash' ? 'Cash' : sale.paymentMethod === 'card' ? 'Carte' : 'Mobile';
   const date = new Date(sale.createdAt);
 
   return {
@@ -578,11 +570,18 @@ export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRe
       qty: item.quantity,
       unit: item.unit,
       taxRate: item.taxRate,
+      saleItemId: item.id,
+      netTotal: item.netTotal,
+      returnedQuantity: item.returnedQuantity,
+      listPrice: item.listPrice,
+      promotionName: item.promotionName,
     })),
     subtotal: sale.subtotal,
     discount: sale.discount || undefined,
     total: sale.amount,
-    paymentMethod,
+    payments: sale.payments,
+    refunds: sale.refunds,
+    refundedAmount: sale.refundedAmount,
     amountReceived: sale.amountReceived ?? undefined,
     change: sale.change ?? undefined,
     date: sale.createdAt,
@@ -634,7 +633,7 @@ export async function getFiscalTicketEscPos(
 export type TrainingTicketPayload = {
   items: Array<{ productId: number; quantity: number }>;
   discount: number;
-  paymentMethod: 'cash' | 'card' | 'mobile';
+  paymentMethod: PaymentKind | 'mixed';
   amountReceived?: number;
 };
 

@@ -36,7 +36,10 @@ import {
   updateProduct as updateProductRequest,
   updateClient as updateClientRequest,
   uploadProductImage as uploadProductImageRequest,
+  getPosConfig,
+  type CreateSalePayload,
   type ProductPayload,
+  type RefundPayload,
   type StockAdjustmentPayload,
   type StockMovement,
 } from '../../lib/api';
@@ -58,6 +61,7 @@ import type {
   Product,
   SaleRecord,
 } from '../types';
+import { usePosConfigStore } from '../state/posConfigStore';
 import { round3 } from '../utils/format';
 import { useAuth } from './AuthContext';
 import { syncSale } from '../utils/sales';
@@ -87,7 +91,7 @@ type DataContextValue = {
   addSale: (sale: SaleRecord) => Promise<SaleRecord>;
   syncPendingSales: () => Promise<{ synced: number; conflicts: number; failed: number }>;
   approvePriceConflict: (id: string) => Promise<boolean>;
-  refundSale: (id: string, reason: string) => Promise<SaleRecord>;
+  refundSale: (id: string, input: RefundPayload) => Promise<SaleRecord>;
 
   clients: Client[];
   clientsLoading: boolean;
@@ -111,7 +115,7 @@ type DataContextValue = {
   updateKitchenTicketStatus: (ticketId: string, status: KitchenTicketStatus) => Promise<void>;
   closeHospitalityOrder: (
     orderId: string,
-    paymentMethod: 'cash' | 'card' | 'mobile',
+    payment: Pick<CreateSalePayload, 'payments' | 'amountReceived'>,
   ) => Promise<SaleRecord>;
 };
 
@@ -181,6 +185,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // Réglages de caisse : hors ligne, les derniers connus restent en place.
+    void getPosConfig(token)
+      .then((config) => usePosConfigStore.getState().save(saleScope.branchId, config))
+      .catch(() => undefined);
     setProductsLoading(true);
     setProductsError(null);
     try {
@@ -247,8 +255,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [token, saleScope]);
 
   useEffect(() => {
+    if (saleScope) usePosConfigStore.getState().load(saleScope.branchId);
     void refreshProducts();
-  }, [refreshProducts]);
+  }, [refreshProducts, saleScope]);
 
   const refreshSales = useCallback(async () => {
     if (!token || !saleScope) {
@@ -660,7 +669,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   );
 
   const refundSale = useCallback(
-    async (id: string, reason: string): Promise<SaleRecord> => {
+    async (id: string, input: RefundPayload): Promise<SaleRecord> => {
       const sale = sales.find((item) => item.id === id);
       if (!token || !saleScope) throw new Error('Une session valide est requise pour rembourser.');
       if (!sale || sale.syncState !== 'synced') {
@@ -670,7 +679,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw new Error('Cette vente est déjà annulée ou remboursée.');
       }
 
-      const saved = toSaleRecord(await refundSaleRequest(id, reason, token), sale);
+      const saved = toSaleRecord(await refundSaleRequest(id, input, token), sale);
       const persisted = await saveLocalSale(saved, saleScope, 'synced');
       setSales((current) => current.map((item) => (item.id === id ? persisted : item)));
       await refreshProducts();
@@ -747,40 +756,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const closeHospitalityOrder = async (
     orderId: string,
-    paymentMethod: 'cash' | 'card' | 'mobile',
+    payment: Pick<CreateSalePayload, 'payments' | 'amountReceived'>,
   ) => {
     if (!token || !saleScope) {
       throw new Error('Une session valide est requise pour encaisser la commande.');
     }
-    const sale = await closeHospitalityOrderRequest(orderId, paymentMethod, token);
-    const paymentLabel =
-      sale.paymentMethod === 'cash' ? 'Cash' : sale.paymentMethod === 'card' ? 'Carte' : 'Mobile';
-    const date = new Date(sale.createdAt);
-    const localSale: SaleRecord = {
-      id: sale.id,
-      customer: sale.customerName,
-      clientId: sale.customerId,
-      items: sale.items.map((item) => ({
-        productId: item.productId,
-        name: item.productName,
-        price: item.unitPrice,
-        qty: item.quantity,
-        unit: item.unit,
-        taxRate: item.taxRate,
-      })),
-      subtotal: sale.subtotal,
-      discount: sale.discount,
-      total: sale.amount,
-      paymentMethod: paymentLabel,
-      amountReceived: sale.amountReceived,
-      change: sale.change,
-      date: sale.createdAt,
-      time: date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      status: sale.status,
-      synced: true,
-      syncState: 'synced',
-      fiscalTickets: sale.fiscalTickets,
-    };
+    const localSale = toSaleRecord(
+      await closeHospitalityOrderRequest(orderId, payment, token),
+    );
     const persistedSale = await saveLocalSale(localSale, saleScope, 'synced');
     setSales((current) => [
       persistedSale,

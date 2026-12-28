@@ -1,0 +1,194 @@
+import type { PaymentPart } from '@caisse/types';
+import { useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
+
+import { usePosConfigStore } from '../state/posConfigStore';
+import { colors } from '../theme/styles';
+import { formatTND, parseDecimal, round3 } from '../utils/format';
+import { Chip, FilterChips, Line } from './ui';
+
+const QUICK_CASH = [10, 20, 50, 100];
+/** Paiements dont on relève le numéro. */
+const WITH_REFERENCE = ['voucher', 'cheque'];
+
+type Draft = { code: string; amount: string; reference: string };
+
+/** Saisie du règlement : un mode, ou plusieurs dont un seul peut recevoir le reste. */
+export function usePayment(total: number) {
+  const modes = usePosConfigStore((state) => state.config.paymentModes);
+  const [split, setSplit] = useState(false);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [received, setReceived] = useState('');
+
+  const defaultCode = modes[0]?.code ?? 'cash';
+  const known = drafts.filter((draft) => modes.some((mode) => mode.code === draft.code));
+  const selected = known.length ? known : [{ code: defaultCode, amount: '', reference: '' }];
+
+  const typed = selected.map((draft) => (split ? parseDecimal(draft.amount) : NaN));
+  const remainder = round3(
+    total - typed.reduce((sum, amount) => sum + (Number.isNaN(amount) ? 0 : amount), 0),
+  );
+  const blanks = typed.filter(Number.isNaN).length;
+  const parts: PaymentPart[] = selected.map((draft, index) => {
+    const mode = modes.find((candidate) => candidate.code === draft.code)!;
+    const amount = Number.isNaN(typed[index]) ? remainder : round3(typed[index]!);
+    return {
+      code: mode?.code ?? 'cash',
+      label: mode?.name ?? 'Espèces',
+      kind: mode?.kind ?? 'cash',
+      amount,
+      ...(draft.reference.trim() ? { reference: draft.reference.trim() } : {}),
+    };
+  });
+
+  const cash = parts.find((part) => part.kind === 'cash');
+  const receivedValue = parseDecimal(received);
+  const amountReceived = cash && !Number.isNaN(receivedValue) ? round3(receivedValue) : undefined;
+  const change = amountReceived === undefined ? null : round3(amountReceived - cash!.amount);
+
+  let error: string | null = null;
+  if (blanks > 1) error = 'Indiquez le montant de chaque mode de paiement.';
+  else if (blanks === 0 && remainder !== 0) {
+    error =
+      remainder > 0
+        ? `Il reste ${formatTND(remainder)} à répartir.`
+        : `Les paiements dépassent le total de ${formatTND(-remainder)}.`;
+  } else if (parts.length > 1 && parts.some((part) => part.amount <= 0)) {
+    error = 'Chaque mode de paiement doit avoir un montant.';
+  } else if (change !== null && change < 0) error = `Il manque ${formatTND(-change)} en espèces.`;
+
+  const update = (code: string, patch: Partial<Draft>) =>
+    setDrafts(selected.map((draft) => (draft.code === code ? { ...draft, ...patch } : draft)));
+  const choose = (code: string) => {
+    const draft = { code, amount: '', reference: '' };
+    if (!split) setDrafts([draft]);
+    else if (!selected.some((item) => item.code === code)) setDrafts([...selected, draft]);
+    else if (selected.length > 1) setDrafts(selected.filter((item) => item.code !== code));
+  };
+
+  return {
+    parts,
+    amountReceived,
+    change,
+    error,
+    reset: () => {
+      setSplit(false);
+      setDrafts([]);
+      setReceived('');
+    },
+    view: {
+      modes,
+      split,
+      setSplit: (enabled: boolean) => {
+        setSplit(enabled);
+        if (!enabled) setDrafts(selected.slice(0, 1).map((draft) => ({ ...draft, amount: '' })));
+      },
+      selected,
+      choose,
+      update,
+      received,
+      setReceived,
+      cashAmount: cash?.amount ?? null,
+      remainder,
+    },
+  };
+}
+
+const input = {
+  minHeight: 48,
+  borderWidth: 1,
+  borderColor: colors.border,
+  borderRadius: 12,
+  paddingHorizontal: 12,
+  color: colors.textPrimary,
+};
+
+export function PaymentPanel({ payment }: { payment: ReturnType<typeof usePayment> }) {
+  const { view, parts, change, error } = payment;
+  return (
+    <View>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {view.modes.map((mode) => (
+          <Chip
+            key={mode.code}
+            label={mode.name}
+            active={view.selected.some((draft) => draft.code === mode.code)}
+            onPress={() => view.choose(mode.code)}
+          />
+        ))}
+      </View>
+      {view.modes.length > 1 ? (
+        <View style={{ flexDirection: 'row', marginTop: 8 }}>
+          <Chip
+            label={view.split ? '✓ Plusieurs modes' : '+ Payer en plusieurs modes'}
+            active={view.split}
+            onPress={() => view.setSplit(!view.split)}
+          />
+        </View>
+      ) : null}
+      {view.split && view.selected.length === 1 ? (
+        <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
+          Touchez un second mode pour partager le paiement.
+        </Text>
+      ) : null}
+      {view.selected.map((draft, index) => {
+        const part = parts[index]!;
+        const withReference = WITH_REFERENCE.includes(part.kind);
+        if (!view.split && !withReference) return null;
+        return (
+          <View key={draft.code} style={{ marginTop: 10 }}>
+            <Text style={{ color: colors.textPrimary, fontWeight: '700', marginBottom: 4 }}>
+              {part.label}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {view.split ? (
+                <TextInput
+                  accessibilityLabel={`Montant en ${part.label}`}
+                  style={[input, { flex: 1, minWidth: 0 }]}
+                  placeholder={part.amount > 0 ? `Reste ${part.amount.toFixed(3)}` : 'Montant'}
+                  value={draft.amount}
+                  onChangeText={(amount) => view.update(draft.code, { amount })}
+                  keyboardType="decimal-pad"
+                />
+              ) : null}
+              {withReference ? (
+                <TextInput
+                  accessibilityLabel={`Numéro du paiement ${part.label}`}
+                  style={[input, { flex: 1, minWidth: 0 }]}
+                  placeholder="Numéro (facultatif)"
+                  value={draft.reference}
+                  onChangeText={(reference) => view.update(draft.code, { reference })}
+                  maxLength={60}
+                  autoCapitalize="characters"
+                />
+              ) : null}
+            </View>
+          </View>
+        );
+      })}
+      {view.cashAmount !== null ? (
+        <View style={{ marginTop: 10 }}>
+          <TextInput
+            accessibilityLabel="Montant reçu en espèces"
+            style={input}
+            placeholder="Espèces reçues (facultatif)"
+            value={view.received}
+            onChangeText={view.setReceived}
+            keyboardType="decimal-pad"
+          />
+          <FilterChips
+            options={['Exact', ...QUICK_CASH.map(String)]}
+            value=""
+            onChange={(value) =>
+              view.setReceived(value === 'Exact' ? view.cashAmount!.toFixed(3) : value)
+            }
+          />
+          {change !== null && change >= 0 ? (
+            <Line label="Monnaie à rendre" value={formatTND(change)} bold color="#15803d" />
+          ) : null}
+        </View>
+      ) : null}
+      {error ? <Text style={{ color: colors.danger, marginTop: 6 }}>{error}</Text> : null}
+    </View>
+  );
+}

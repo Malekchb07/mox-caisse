@@ -1,10 +1,8 @@
 import {
   Alert,
-  Modal,
   ScrollView,
   Share,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -13,15 +11,23 @@ import { useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import { useState } from 'react';
 
+import ReturnModal from '../../components/ReturnModal';
 import { Badge, Line } from '../../components/ui';
-import { createFiscalCopy } from '../../../lib/api';
+import { createFiscalCopy, type RefundPayload } from '../../../lib/api';
 import { useAuth, useWorkspace } from '../../context/AuthContext';
 import { printSaleReceipt } from '../../printing/printReceipt';
 import { useSettingsStore } from '../../state/settingsStore';
 import { useData } from '../../context/DataContext';
 import type { SalesStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { buildReceiptText, formatDateTime, formatQty, formatTND, lineTotal } from '../../utils/format';
+import {
+  buildReceiptText,
+  formatDateTime,
+  formatQty,
+  formatTND,
+  lineTotal,
+  salePayments,
+} from '../../utils/format';
 
 type Rte = RouteProp<SalesStackParamList, 'SaleDetail'>;
 
@@ -31,37 +37,17 @@ export default function SaleDetailScreen() {
   const { token } = useAuth();
   const [printing, setPrinting] = useState(false);
   const { sales, refundSale } = useData();
-  const [refundModalVisible, setRefundModalVisible] = useState(false);
-  const [refundReason, setRefundReason] = useState('');
-  const [refundError, setRefundError] = useState<string | null>(null);
-  const [refundLoading, setRefundLoading] = useState(false);
+  const [returning, setReturning] = useState(false);
 
   // On relit la vente depuis le contexte pour refléter un remboursement / une synchro récente.
   const sale = sales.find((x) => x.id === params.sale.id) ?? params.sale;
   const refunded = sale.status === 'refunded';
   const cancelled = sale.status === 'cancelled';
 
-  const confirmRefund = async () => {
-    const reason = refundReason.trim();
-    if (!reason) {
-      setRefundError('Indiquez le motif du remboursement.');
-      return;
-    }
-    setRefundLoading(true);
-    setRefundError(null);
-    try {
-      await refundSale(sale.id, reason);
-      setRefundModalVisible(false);
-      setRefundReason('');
-      Alert.alert(
-        'Remboursement enregistré',
-        'Le remboursement et le retour de stock sont tracés.',
-      );
-    } catch (error) {
-      setRefundError(error instanceof Error ? error.message : 'Impossible de rembourser la vente.');
-    } finally {
-      setRefundLoading(false);
-    }
+  const submitReturn = async (input: RefundPayload) => {
+    await refundSale(sale.id, input);
+    setReturning(false);
+    Alert.alert('Retour enregistré', 'Le remboursement et le stock sont tracés.');
   };
 
   const share = () => Share.share({ message: buildReceiptText(sale, workspace.company.name) });
@@ -69,11 +55,11 @@ export default function SaleDetailScreen() {
   const original = sale.fiscalTickets?.find(
     (ticket) => ticket.operationType === 'sale' && ticket.ticketType === 'normal',
   );
-  const refundTicket = sale.fiscalTickets?.find(
+  const refundTickets = (sale.fiscalTickets ?? []).filter(
     (ticket) => ticket.operationType === 'refund' && ticket.ticketType === 'normal',
   );
 
-  const runPrint = async (kind: 'copy' | 'refund' | 'provisional') => {
+  const runPrint = async (kind: 'copy' | 'provisional' | { refundRecordId: string }) => {
     if (!token) return;
     if (!useSettingsStore.getState().printer) {
       // Vérifié avant de créer la copie : une copie fiscale non imprimée resterait au journal.
@@ -86,8 +72,8 @@ export default function SaleDetailScreen() {
       if (kind === 'copy' && original) {
         // Art. 7 : un duplicata porte la mention « COPIE » et son propre numéro.
         recordId = (await createFiscalCopy(original.recordId, token)).recordId;
-      } else if (kind === 'refund' && refundTicket) {
-        recordId = refundTicket.recordId;
+      } else if (typeof kind === 'object') {
+        recordId = kind.refundRecordId;
       }
       await printSaleReceipt(sale, workspace.company.name, token, recordId);
     } catch (error) {
@@ -107,21 +93,34 @@ export default function SaleDetailScreen() {
             {formatDateTime(sale.date)}
           </Text>
           <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
-            Paiement : {sale.paymentMethod}
+            Paiement :{' '}
+            {salePayments(sale)
+              .map((part) => `${part.label} ${formatTND(part.amount)}`)
+              .join(' + ')}
           </Text>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
             {refunded || cancelled ? (
               <Badge label={cancelled ? 'Annulée' : 'Remboursée'} kind="danger" />
             ) : (
-              <Badge label="Payée" kind="success" />
+              <Badge
+                label={sale.refundedAmount ? 'Retour partiel' : 'Payée'}
+                kind={sale.refundedAmount ? 'warning' : 'success'}
+              />
             )}
             {sale.synced === false ? <Badge label="Non synchronisée" kind="warning" /> : null}
           </View>
-          {sale.refund ? (
-            <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
-              Motif : {sale.refund.reason} · {formatDateTime(sale.refund.createdAt)}
-            </Text>
-          ) : null}
+          {sale.refunds?.length
+            ? sale.refunds.map((refund) => (
+                <Text key={refund.id} style={{ color: colors.textSecondary, marginTop: 8 }}>
+                  Retour de {formatTND(refund.amount)} · {refund.reason} ·{' '}
+                  {formatDateTime(refund.createdAt)}
+                </Text>
+              ))
+            : sale.refund ? (
+                <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
+                  Motif : {sale.refund.reason} · {formatDateTime(sale.refund.createdAt)}
+                </Text>
+              ) : null}
         </View>
 
         <View style={[s.card, { marginTop: 16 }]}>
@@ -139,6 +138,9 @@ export default function SaleDetailScreen() {
             >
               <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
                 {formatQty(item.qty, item.unit)} × {item.name}
+                {item.returnedQuantity
+                  ? ` (retourné : ${formatQty(item.returnedQuantity, item.unit)})`
+                  : ''}
               </Text>
               <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
                 {formatTND(lineTotal(item.price, item.qty))}
@@ -176,17 +178,18 @@ export default function SaleDetailScreen() {
                 : 'Imprimer le ticket provisoire'}
           </Text>
         </TouchableOpacity>
-        {refundTicket ? (
+        {refundTickets.map((ticket) => (
           <TouchableOpacity
+            key={ticket.recordId}
             style={[s.secondaryButton, { marginTop: 10 }]}
             disabled={printing}
-            onPress={() => void runPrint('refund')}
+            onPress={() => void runPrint({ refundRecordId: ticket.recordId })}
           >
             <Text style={s.secondaryButtonText}>
-              Imprimer le ticket de remboursement N° {refundTicket.ticketNumber}
+              Imprimer le ticket de retour N° {ticket.ticketNumber}
             </Text>
           </TouchableOpacity>
-        ) : null}
+        ))}
         <TouchableOpacity style={[s.secondaryButton, { marginTop: 10 }]} onPress={share}>
           <Text style={s.secondaryButtonText}>Partager le ticket</Text>
         </TouchableOpacity>
@@ -199,70 +202,20 @@ export default function SaleDetailScreen() {
               paddingVertical: 14,
               alignItems: 'center',
             }}
-            onPress={() => {
-              setRefundError(null);
-              setRefundModalVisible(true);
-            }}
+            onPress={() => setReturning(true)}
           >
-            <Text style={{ color: colors.danger, fontWeight: '800' }}>Rembourser la vente</Text>
+            <Text style={{ color: colors.danger, fontWeight: '800' }}>Retour d’articles</Text>
           </TouchableOpacity>
         ) : null}
         {!refunded && !cancelled && sale.syncState !== 'synced' ? (
           <Text style={{ color: colors.textSecondary, marginTop: 12 }}>
-            Synchronisez cette vente avant de pouvoir la rembourser.
+            Synchronisez cette vente avant d’enregistrer un retour.
           </Text>
         ) : null}
       </ScrollView>
-      <Modal
-        visible={refundModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRefundModalVisible(false)}
-      >
-        <View
-          style={{
-            flex: 1,
-            justifyContent: 'center',
-            padding: 20,
-            backgroundColor: 'rgba(0,0,0,0.45)',
-          }}
-        >
-          <View style={s.card}>
-            <Text style={s.sectionTitle}>Confirmer le remboursement</Text>
-            <Text style={{ color: colors.textSecondary, marginBottom: 12 }}>
-              Remboursement intégral de {formatTND(sale.total)}. Le stock sera restauré une seule
-              fois.
-            </Text>
-            <TextInput
-              style={s.input}
-              placeholder="Motif obligatoire"
-              value={refundReason}
-              onChangeText={setRefundReason}
-              maxLength={500}
-              multiline
-            />
-            {refundError ? (
-              <Text style={{ color: colors.danger, marginTop: 8 }}>{refundError}</Text>
-            ) : null}
-            <TouchableOpacity
-              style={[s.primaryButton, { marginTop: 12, opacity: refundLoading ? 0.6 : 1 }]}
-              onPress={() => void confirmRefund()}
-              disabled={refundLoading}
-            >
-              <Text style={s.primaryButtonText}>
-                {refundLoading ? 'Enregistrement…' : 'Confirmer'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.secondaryButton, { marginTop: 8 }]}
-              onPress={() => setRefundModalVisible(false)}
-              disabled={refundLoading}
-            >
-              <Text style={s.secondaryButtonText}>Retour</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
+      {returning ? (
+        <ReturnModal sale={sale} onClose={() => setReturning(false)} onSubmit={submitReturn} />
+      ) : null}
     </SafeAreaView>
   );
 }

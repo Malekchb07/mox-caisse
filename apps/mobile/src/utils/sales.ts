@@ -6,6 +6,7 @@ import {
 } from '../../lib/api';
 import type { CreateSalePayload } from '../../lib/api';
 import type { SaleRecord } from '../types/index';
+import { salePayments } from './format';
 
 type Token = Parameters<typeof createSale>[1];
 
@@ -55,8 +56,15 @@ export async function syncSale(
       customerName: sale.customer,
       customerId: sale.clientId,
       discount: sale.discount ?? 0,
-      paymentMethod:
-        sale.paymentMethod === 'Cash' ? 'cash' : sale.paymentMethod === 'Carte' ? 'card' : 'mobile',
+      ...(sale.payments
+        ? {
+            payments: sale.payments.map(({ code, amount, reference }) => ({
+              code,
+              amount,
+              ...(reference ? { reference } : {}),
+            })),
+          }
+        : { paymentMethod: salePayments(sale)[0]!.kind }),
       amountReceived: sale.amountReceived,
       createdAt: sale.date,
       ...(sale.registerId ? { registerId: sale.registerId } : {}),
