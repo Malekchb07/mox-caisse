@@ -112,11 +112,48 @@ Vérifié par `apps/backend/test/reports.integration.test.js`.
 - **Reste à essayer sur matériel** : étiquettes sur planche et rouleau, lecture des
   codes-barres imprimés. L'écran « Rapports » mobile garde son résumé d'origine.
 
-### Lot 4 — Achats et fournisseurs
+### Lot 4 — Achats et fournisseurs (réalisé le 28/12/2026)
 
 - Commande, réception, livraison, facture, retour, avoir et transformations.
 - Règlements, avances, échéancier, solde fournisseur, dépenses.
 - Retenue à la source et préparation du fichier TEJ.
+
+**Terminé quand** : le solde d'un fournisseur égale ses pièces moins ses
+règlements, au millime près, y compris après une annulation.
+
+Vérifié par `apps/backend/test/purchases.integration.test.js`.
+
+- **Pièces** : numéro continu par type (CF, BR, FF, RF, AF). Seule une commande
+  peut rester en brouillon. Une pièce validée ne se modifie pas : on l'annule,
+  elle garde son numéro, et le stock revient en arrière. La « livraison » est le
+  numéro du bon du fournisseur, noté sur la réception.
+- **Stock** : la réception et le retour le font bouger ; la facture seulement
+  pour les articles sans bon de réception ; l'avoir jamais.
+- **Règlements** : caisse centrale, tiroir, chèque, virement, carte ou traite.
+  Ce qui n'est pas affecté à une facture est une avance.
+- **Droits** : le gérant voit les pièces de son établissement ; les soldes sont
+  ceux de l'entreprise. Le comptable consulte et prépare le TEJ. Seul le
+  propriétaire règle la retenue.
+- **Retenue** : désactivée au départ. Taux et codes du cahier des charges TEJ de
+  septembre 2026, modifiables par le propriétaire.
+- **TEJ** : l'application prépare le fichier XML du mois, puis un rectificatif
+  si le mois change après le dépôt. Le dépôt reste manuel.
+- **Mise à jour d'une base existante** : `prisma db push`, puis démarrage du
+  serveur, qui reprend les anciens achats. Les achats reçus deviennent des bons
+  de réception, à facturer. Leur TVA n'était pas saisie : elle se précise à la
+  facture.
+
+À confirmer avec un expert-comptable avant d'activer la retenue :
+
+- le taux d'impôt sur les sociétés qui donne droit à la retenue de 1 % (le cahier
+  des charges dit 15 %, d'autres sources 20 %) ;
+- le seuil de 1 000 TND : par facture ou par paiement groupé ;
+- la base hors timbre, et le traitement des avances ;
+- le timbre fiscal proposé par défaut sur les factures (1 TND).
+
+Non couvert : fournisseurs non résidents, achats en devises, retenue de 25 % sur
+la TVA. Le fichier TEJ a été comparé au texte du cahier des charges, pas au
+schéma XSD officiel ni à la plateforme.
 
 ### Lot 5 — Ventes sur pièces et crédit client
 
