@@ -12,6 +12,7 @@ import { LoginPage } from './pages/LoginPage';
 import { PosPage } from './pages/PosPage';
 import { OperationsPage } from './pages/OperationsPage';
 import { ProductsPage } from './pages/ProductsPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { SalesPage } from './pages/SalesPage';
 import { WireframePage } from './pages/WireframePage';
 
@@ -55,6 +56,14 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <PosSettingsPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/reports',
+    element: (
+      <RequireAuth>
+        <ReportsPage />
       </RequireAuth>
     ),
   },
