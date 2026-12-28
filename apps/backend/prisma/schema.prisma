@@ -130,39 +130,46 @@ enum BusinessType {
 }
 
 model Company {
-  id              String                @id @default(uuid())
-  code            String?               @unique
-  name            String
-  businessType    BusinessType          @default(retail)
+  id                 String                @id @default(uuid())
+  code               String?               @unique
+  name               String
+  businessType       BusinessType          @default(retail)
   /// Raison sociale (art. 7 du décret 2019-1126).
-  legalName       String?
+  legalName          String?
   /// Nom commercial imprimé sur le ticket.
-  tradeName       String?
+  tradeName          String?
   /// Matricule fiscal (identifiant unique fiscal tunisien).
-  taxId           String?
-  address         String?
-  phone           String?
-  createdAt       DateTime              @default(now())
-  updatedAt       DateTime              @updatedAt
-  branches        Branch[]
-  clients         Client[]
-  products        Product[]
-  stockMovements  StockMovement[]
-  users           User[]
-  roles           Role[]
-  sales           Sale[]
-  payments        Payment[]
-  refunds         Refund[]
-  cashSessions    CashRegisterSession[]
-  suppliers       Supplier[]
-  purchases       Purchase[]
-  productFamilies ProductFamily[]
-  warehouses      Warehouse[]
-  stockDocuments  StockDocument[]
-  stockCounts     StockCount[]
-  paymentModes    PaymentMode[]
-  promotions      Promotion[]
-  scaleFormats    ScaleBarcodeFormat[]
+  taxId              String?
+  address            String?
+  phone              String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  branches           Branch[]
+  clients            Client[]
+  products           Product[]
+  stockMovements     StockMovement[]
+  users              User[]
+  roles              Role[]
+  sales              Sale[]
+  payments           Payment[]
+  refunds            Refund[]
+  cashSessions       CashRegisterSession[]
+  suppliers          Supplier[]
+  purchases          Purchase[]
+  productFamilies    ProductFamily[]
+  warehouses         Warehouse[]
+  stockDocuments     StockDocument[]
+  stockCounts        StockCount[]
+  paymentModes       PaymentMode[]
+  promotions         Promotion[]
+  scaleFormats       ScaleBarcodeFormat[]
+  /// L'entreprise pratique la retenue à la source sur ses règlements.
+  withholdingEnabled Boolean               @default(false)
+  fiscalPersonType   FiscalPersonType?
+  withholdingRates   WithholdingRate[]
+  supplierPayments   SupplierPayment[]
+  tejDeposits        TejDeposit[]
+  expenses           Expense[]
 }
 
 model Product {
@@ -243,6 +250,8 @@ model Branch {
   kitchenTickets     KitchenTicket[]
   cashSessions       CashRegisterSession[]
   purchases          Purchase[]
+  supplierPayments   SupplierPayment[]
+  expenses           Expense[]
   cashRegisters      CashRegister[]
   warehouses         Warehouse[]
   quickKeys          QuickKey[]
@@ -500,10 +509,39 @@ enum CashMovementType {
   cash_out
 }
 
+/// `received` : ancien état, repris en bon de réception validé au démarrage.
 enum PurchaseStatus {
   draft
   received
   cancelled
+  validated
+}
+
+enum PurchaseType {
+  order
+  receipt
+  invoice
+  return
+  credit_note
+}
+
+enum FiscalPersonType {
+  PM
+  PP
+}
+
+enum SupplierPaymentMethod {
+  safe
+  drawer
+  check
+  transfer
+  card
+  bill
+}
+
+enum SupplierPaymentType {
+  payment
+  refund
 }
 
 model CashRegisterSession {
@@ -552,57 +590,249 @@ model CashMovement {
 }
 
 model Supplier {
-  id        String     @id @default(uuid())
-  companyId String
-  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  phone     String?
-  email     String?
-  address   String?
-  purchases Purchase[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id              String            @id @default(uuid())
+  companyId       String
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name            String
+  phone           String?
+  email           String?
+  address         String?
+  /// Matricule fiscal ; à défaut, carte d'identité et date de naissance.
+  taxId           String?
+  personType      FiscalPersonType?
+  nationalId      String?
+  birthDay        String?
+  activity        String?
+  /// Opération de retenue proposée à chaque règlement.
+  withholdingCode String?
+  paymentTermDays Int?
+  note            String?
+  isActive        Boolean           @default(true)
+  purchases       Purchase[]
+  payments        SupplierPayment[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@unique([companyId, name])
   @@index([companyId])
 }
 
 model Purchase {
-  id             String          @id @default(uuid())
-  companyId      String
-  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  branchId       String
-  branch         Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  supplierId     String
-  supplier       Supplier        @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  createdById    String
-  createdBy      User            @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  receivedById   String?
-  receivedBy     User?           @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
-  status         PurchaseStatus  @default(draft)
-  totalAmount    Float
-  items          PurchaseItem[]
-  stockMovements StockMovement[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
-  receivedAt     DateTime?
+  id                String               @id @default(uuid())
+  companyId         String
+  company           Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId          String
+  branch            Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  supplierId        String
+  supplier          Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdById       String
+  createdBy         User                 @relation("PurchaseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  receivedById      String?
+  receivedBy        User?                @relation("PurchaseReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  status            PurchaseStatus       @default(draft)
+  type              PurchaseType         @default(order)
+  /// Numéro continu par entreprise et par type (null : pièce pas encore reprise).
+  number            Int?
+  /// Jour porté par la pièce, au format AAAA-MM-JJ.
+  documentDay       String?
+  dueDay            String?
+  /// Numéro du bon de livraison, de la facture ou de l'avoir du fournisseur.
+  supplierReference String?
+  warehouseId       String?
+  warehouse         Warehouse?           @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  note              String?
+  /// Total hors taxes, remises déduites.
+  totalAmount       Float
+  totalFodec        Float                @default(0)
+  totalVat          Float                @default(0)
+  stampDuty         Float                @default(0)
+  /// Écart d'arrondi avec le total imprimé par le fournisseur.
+  rounding          Float                @default(0)
+  createdByName     String?
+  cancelledAt       DateTime?
+  cancelledByName   String?
+  settlements       PurchaseSettlement[] @relation("SettledDocument")
+  creditUses        PurchaseSettlement[] @relation("SettlingCredit")
+  items             PurchaseItem[]
+  stockMovements    StockMovement[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  receivedAt        DateTime?
 
+  @@unique([companyId, type, number])
   @@index([companyId, branchId, status, createdAt])
   @@index([supplierId, createdAt])
 }
 
 model PurchaseItem {
-  id          String   @id @default(uuid())
-  purchaseId  String
-  purchase    Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  productId   Int
-  product     Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
-  productName String
-  quantity    Float
-  unitCost    Float
-  lineTotal   Float
+  id           String         @id @default(uuid())
+  purchaseId   String
+  purchase     Purchase       @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  /// null : ligne libre (transport, loyer, remise…).
+  productId    Int?
+  product      Product?       @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productName  String
+  unit         ProductUnit?
+  position     Int            @default(0)
+  quantity     Float
+  unitCost     Float
+  discountRate Float          @default(0)
+  fodec        Boolean        @default(false)
+  /// null : ancien achat saisi sans TVA.
+  vatRate      Float?
+  /// Hors taxes, remise déduite.
+  lineTotal    Float
+  fodecAmount  Float          @default(0)
+  vatAmount    Float          @default(0)
+  /// Cette ligne a fait entrer ou sortir du stock.
+  movesStock   Boolean        @default(false)
+  sourceItemId String?
+  sourceItem   PurchaseItem?  @relation("PurchaseItemSource", fields: [sourceItemId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  derivedItems PurchaseItem[] @relation("PurchaseItemSource")
 
   @@index([purchaseId])
+  @@index([sourceItemId])
+}
+
+/// Règlement versé à un fournisseur, ou remboursement reçu de lui.
+model SupplierPayment {
+  id              String                  @id @default(uuid())
+  companyId       String
+  company         Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId        String
+  branch          Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  supplierId      String
+  supplier        Supplier                @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  type            SupplierPaymentType     @default(payment)
+  number          Int
+  paymentDay      String
+  method          SupplierPaymentMethod
+  registerId      String?
+  /// Montant réellement versé ; la dette baisse de amount + withheld.
+  amount          Float
+  withheld        Float                   @default(0)
+  bankReference   String?
+  /// Échéance d'un chèque ou d'une traite, puis jour où la banque l'a débité.
+  dueDay          String?
+  clearedDay      String?
+  note            String?
+  createdById     String
+  createdByName   String
+  createdAt       DateTime                @default(now())
+  cancelledAt     DateTime?
+  cancelledByName String?
+  settlements     PurchaseSettlement[]
+  certificate     WithholdingCertificate?
+
+  @@unique([companyId, type, number])
+  @@index([supplierId, paymentDay])
+}
+
+/// Imputation d'un règlement, d'une avance ou d'un avoir sur une facture (ou d'un remboursement sur un avoir).
+model PurchaseSettlement {
+  id           String           @id @default(uuid())
+  documentId   String
+  document     Purchase         @relation("SettledDocument", fields: [documentId], references: [id], onDelete: Cascade)
+  paymentId    String?
+  payment      SupplierPayment? @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  creditNoteId String?
+  creditNote   Purchase?        @relation("SettlingCredit", fields: [creditNoteId], references: [id], onDelete: Cascade)
+  amount       Float
+  createdById  String
+  createdAt    DateTime         @default(now())
+  cancelledAt  DateTime?
+
+  @@index([documentId])
+  @@index([paymentId])
+  @@index([creditNoteId])
+}
+
+/// Taux ou seuil corrigé par le propriétaire ; à défaut, la liste officielle s'applique.
+model WithholdingRate {
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code      String
+  rate      Float
+  threshold Float
+
+  @@id([companyId, code])
+}
+
+/// Certificat de retenue à la source d'un règlement.
+model WithholdingCertificate {
+  id              String          @id @default(uuid())
+  companyId       String
+  paymentId       String          @unique
+  payment         SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  year            Int
+  number          Int
+  paymentDay      String
+  supplierName    String
+  operationCode   String
+  label           String
+  rate            Float
+  baseHt          Float
+  baseVat         Float
+  baseTtc         Float
+  withheld        Float
+  /// Détail par facture et par taux de TVA, en millimes.
+  lines           Json
+  cancelledAt     DateTime?
+  depositId       String?
+  deposit         TejDeposit?     @relation("TejAdded", fields: [depositId], references: [id], onDelete: SetNull)
+  cancelDepositId String?
+  cancelDeposit   TejDeposit?     @relation("TejCancelled", fields: [cancelDepositId], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, year, number])
+  @@index([companyId, paymentDay])
+}
+
+/// Fichier déclaré comme déposé sur la plateforme TEJ, conservé tel quel.
+model TejDeposit {
+  id            String                   @id @default(uuid())
+  companyId     String
+  company       Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  year          Int
+  month         Int
+  /// 0 : déclaration initiale ; 1 : rectificative.
+  act           Int
+  fileName      String
+  xml           String
+  createdByName String
+  createdAt     DateTime                 @default(now())
+  added         WithholdingCertificate[] @relation("TejAdded")
+  cancelled     WithholdingCertificate[] @relation("TejCancelled")
+
+  @@index([companyId, year, month])
+}
+
+model Expense {
+  id              String                @id @default(uuid())
+  companyId       String
+  company         Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId        String
+  branch          Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  number          Int
+  day             String
+  category        String
+  label           String
+  beneficiary     String?
+  method          SupplierPaymentMethod
+  registerId      String?
+  bankReference   String?
+  /// Toutes taxes comprises.
+  amount          Float
+  vatRate         Float                 @default(0)
+  vatAmount       Float                 @default(0)
+  note            String?
+  createdById     String
+  createdByName   String
+  createdAt       DateTime              @default(now())
+  cancelledAt     DateTime?
+  cancelledByName String?
+
+  @@unique([companyId, number])
+  @@index([companyId, day])
 }
 
 model Refund {
@@ -878,6 +1108,7 @@ model Warehouse {
   documentsOut StockDocument[] @relation("StockDocumentWarehouse")
   documentsIn  StockDocument[] @relation("StockDocumentTarget")
   counts       StockCount[]
+  purchases    Purchase[]
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
 
@@ -1087,6 +1318,8 @@ enum SafeMovementType {
   contribution
   bank_deposit
   withdrawal
+  supplier_payment
+  expense
 }
 
 /// Caisse centrale (coffre) d'un établissement : registre en ajout seul, solde = somme.

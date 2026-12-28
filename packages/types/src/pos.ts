@@ -168,13 +168,17 @@ export type SafeMovementType =
   | 'drawer_supply'
   | 'contribution'
   | 'bank_deposit'
-  | 'withdrawal';
+  | 'withdrawal'
+  | 'supplier_payment'
+  | 'expense';
 export const SAFE_MOVEMENT_LABELS: Record<SafeMovementType, string> = {
   drawer_deposit: 'Versement d’une caisse',
   drawer_supply: 'Approvisionnement d’une caisse',
   contribution: 'Apport',
   bank_deposit: 'Remise en banque',
   withdrawal: 'Sortie',
+  supplier_payment: 'Règlement fournisseur',
+  expense: 'Dépense',
 };
 
 /**

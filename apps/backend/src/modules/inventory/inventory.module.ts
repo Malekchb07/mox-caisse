@@ -12,5 +12,6 @@ import { WarehousesService } from './warehouses.service';
   imports: [PrismaModule, ProductsModule],
   controllers: [InventoryController],
   providers: [InventoryService, WarehousesService, StockDocumentsService, StockCountsService],
+  exports: [WarehousesService],
 })
 export class InventoryModule {}

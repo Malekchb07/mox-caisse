@@ -30,6 +30,8 @@ export type StockMove = {
   note?: string | null;
   /** Coût d'achat hors taxes d'une entrée : met à jour le coût moyen pondéré. */
   incomingUnitCost?: number;
+  /** Coût d'une entrée annulée : la retire du coût moyen pondéré. */
+  reversedUnitCost?: number;
   /** Commence le suivi d'un article qui n'était pas suivi en stock. */
   startTracking?: boolean;
   /** Quantité attendue dans le dépôt ; refuse le mouvement si elle a changé. */
@@ -81,7 +83,7 @@ export class StockService implements OnModuleInit {
           FROM (
             SELECT DISTINCT ON (i."productId") i."productId", i."unitCost"
             FROM "PurchaseItem" i JOIN "Purchase" a ON a."id" = i."purchaseId"
-            WHERE a."status" = 'received'
+            WHERE a."receivedAt" IS NOT NULL AND i."productId" IS NOT NULL
             ORDER BY i."productId", a."receivedAt" DESC
           ) last
           WHERE last."productId" = p."id" AND p."averageCost" IS NULL AND p."purchasePrice" IS NULL`;
@@ -173,7 +175,14 @@ export class StockService implements OnModuleInit {
       data: {
         stock: roundQuantity((product.stock ?? 0) + delta),
         ...(cost !== undefined && delta > 0
-          ? { purchasePrice: cost, averageCost: this.weightedCost(product, delta, cost) }
+          ? {
+              // Une unité gratuite baisse le coût moyen sans effacer le dernier prix payé.
+              ...(cost > 0 ? { purchasePrice: cost } : {}),
+              averageCost: this.weightedCost(product, delta, cost),
+            }
+          : {}),
+        ...(input.reversedUnitCost !== undefined && delta < 0
+          ? { averageCost: this.costWithout(product, -delta, input.reversedUnitCost) }
           : {}),
       },
     });
@@ -259,6 +268,15 @@ export class StockService implements OnModuleInit {
     await tx.stockLevel.create({
       data: { warehouseId: branch.id, productId: product.id, quantity: product.stock ?? 0 },
     });
+  }
+
+  /** Coût moyen avant une entrée annulée ; inchangé si le stock restant ne permet pas de le retrouver. */
+  private costWithout(product: LockedProduct, removed: number, cost: number): number | null {
+    if (product.averageCost === null) return null;
+    const left = (product.stock ?? 0) - removed;
+    const value = (product.stock ?? 0) * product.averageCost - removed * cost;
+    if (left <= 0 || value < 0) return product.averageCost;
+    return Math.round((value / left) * 100_000) / 100_000;
   }
 
   private weightedCost(product: LockedProduct, received: number, cost: number): number {

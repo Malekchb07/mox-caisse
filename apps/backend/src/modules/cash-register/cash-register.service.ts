@@ -187,6 +187,58 @@ export class CashRegisterService {
     });
   }
 
+  /**
+   * Espèces sorties (montant négatif) ou rendues pour un achat ou une dépense, dans la
+   * transaction de cette opération : le tiroir ou la caisse centrale reste toujours juste.
+   */
+  async recordOutlay(
+    tx: Prisma.TransactionClient,
+    scope: Scope,
+    outlay: {
+      source: 'safe' | 'drawer';
+      registerId: string | null;
+      kind: 'supplier_payment' | 'expense';
+      amount: number;
+      reason: string;
+    },
+  ): Promise<void> {
+    if (outlay.source === 'safe') {
+      await this.safe.record(tx, scope, {
+        type: outlay.kind,
+        amount: outlay.amount,
+        note: outlay.reason,
+      });
+      return;
+    }
+    const open = await tx.cashRegisterSession.findFirst({
+      where: {
+        companyId: scope.companyId,
+        branchId: scope.branchId,
+        registerId: outlay.registerId ?? '',
+        status: 'open',
+      },
+      select: { id: true },
+    });
+    if (!open) {
+      throw new ConflictException(
+        'Le tiroir de cette caisse est fermé : ouvrez-le ou utilisez la caisse centrale.',
+      );
+    }
+    const session = await this.lockOpenSession(tx, open.id, scope);
+    if (outlay.amount < 0 && -outlay.amount > (await this.expectedCash(session, tx))) {
+      throw new ConflictException('Le tiroir ne contient pas ce montant.');
+    }
+    await tx.cashMovement.create({
+      data: {
+        sessionId: open.id,
+        userId: scope.userId,
+        type: outlay.amount < 0 ? 'cash_out' : 'cash_in',
+        amount: Math.abs(outlay.amount),
+        reason: outlay.reason,
+      },
+    });
+  }
+
   private async lockOpenSession(tx: Prisma.TransactionClient, sessionId: string, scope: Scope) {
     const session = await tx.cashRegisterSession.findFirst({
       where: {

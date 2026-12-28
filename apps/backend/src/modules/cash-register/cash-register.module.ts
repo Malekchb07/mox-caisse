@@ -9,5 +9,6 @@ import { SafeService } from './safe.service';
   imports: [PrismaModule],
   controllers: [CashRegisterController],
   providers: [CashRegisterService, SafeService],
+  exports: [CashRegisterService],
 })
 export class CashRegisterModule {}
