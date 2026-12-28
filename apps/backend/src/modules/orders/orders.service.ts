@@ -22,6 +22,7 @@ import {
 
 import { fromMillimes, lineTotalMillimes, toMillimes } from '../fiscal/fiscal.math';
 import { userDisplayName } from '../inventory/user-name';
+import { MessagingService } from '../messaging/messaging.service';
 import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { text, Tx, Viewer } from '../procurement/procurement.common';
@@ -76,6 +77,7 @@ export class OrdersService {
     private readonly promotions: PromotionsService,
     private readonly stock: StockService,
     private readonly sales: SalesService,
+    private readonly messages: MessagingService,
   ) {}
 
   // ----- Boutique publique -----
@@ -250,6 +252,7 @@ export class OrdersService {
         data: { status: 'confirmed', customerId: await this.customerFor(tx, order) },
       });
       await addEvent(tx, id, 'Acceptée', user.id);
+      await this.tell(tx, order);
     }, true);
   }
 
@@ -308,6 +311,8 @@ export class OrdersService {
       await tx.customerOrder.update({ where: { id }, data: { status: 'ready', warehouseId } });
       const short = items.some((item) => item.preparedQuantity < item.quantity);
       await addEvent(tx, id, short ? 'Préparée, avec des manquants' : 'Préparée', user.id);
+      // Une livraison prête n'attend rien du client : il est prévenu au départ.
+      if (order.method === 'pickup') await this.tell(tx, order);
     });
   }
 
@@ -341,6 +346,7 @@ export class OrdersService {
         data: { status: 'cancelled', cancelReason: reason.trim() },
       });
       await addEvent(tx, id, `Annulée : ${reason.trim()}`, user.id);
+      await this.tell(tx, order);
     });
   }
 
@@ -502,6 +508,7 @@ export class OrdersService {
       });
       for (const orderId of input.orderIds) {
         await addEvent(tx, orderId, `Partie avec ${driver.name} (${runReference(number)})`, user.id);
+        await this.tell(tx, { id: orderId, companyId });
       }
     });
     const run = (await this.runs(user)).find((row) => row.id === input.id);
@@ -510,6 +517,20 @@ export class OrdersService {
   }
 
   // ----- Outils -----
+
+  /** Prévient le client de l'état que la commande vient de prendre. */
+  private async tell(tx: Tx, { id, companyId }: { id: string; companyId: string }): Promise<void> {
+    if (!(await this.messages.wantsOrderMessages(tx, companyId))) return;
+    const [order, store] = await Promise.all([
+      tx.customerOrder.findUniqueOrThrow({ where: { id }, include: orderInclude }),
+      tx.onlineStore.findUnique({ where: { companyId } }),
+    ]);
+    await this.messages.queueOrder(
+      tx,
+      companyId,
+      toOrderView(order, store?.isActive ? store.slug : null),
+    );
+  }
 
   private async change(
     user: Viewer,

@@ -13,6 +13,7 @@ const { ticketLines } = require('../dist/apps/backend/src/modules/selling/ticket
 const { computeFiscalTotals } = require('../dist/apps/backend/src/modules/fiscal/fiscal.math');
 const { amountInWords, numberInWords } = require('../dist/packages/types/src');
 const { purgeFiscal } = require('./fiscal-test-utils');
+const { checkAccounting } = require('./accounting-check');
 
 const jwtSecret = process.env.JWT_SECRET ?? 'dev-signing-secret';
 const day = (offset = 0) =>
@@ -438,6 +439,11 @@ test('pièces de vente, crédit client et prix convenus', { timeout: 60000 }, as
     assert.equal(vat.stampDuty, 2);
     const chain = await call('owner', 'POST', '/fiscal/verify');
     assert.equal(chain.anomalies.length, 0);
+
+    // --- Export comptable : tickets, factures, avoirs et règlements retombent sur les soldes.
+    const books = await checkAccounting(call, prisma, companyId, 'accountant');
+    assert.ok(books.totals['4111'] !== undefined);
+    assert.equal(books.totals['4371'], -2000);
 
     // --- Cloisonnement et suppression.
     assert.equal((await call('port', 'GET', '/sales-documents')).length, 0);

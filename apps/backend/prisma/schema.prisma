@@ -186,6 +186,11 @@ model Company {
   vehicles           Vehicle[]
   customerOrders     CustomerOrder[]
   deliveryRuns       DeliveryRun[]
+  activity           ActivityEntry[]
+  messagingSettings  MessagingSettings?
+  messages           OutgoingMessage[]
+  accountingSettings AccountingSettings?
+  accountingExports  AccountingExport[]
 }
 
 model Product {
@@ -1926,4 +1931,105 @@ model DeliveryStop {
 
   @@unique([runId, orderId])
   @@index([orderId])
+}
+
+/// Qui a fait quoi, et quand. Jamais modifié par l'application.
+model ActivityEntry {
+  id        String   @id @default(uuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId  String?
+  userId    String?
+  /// Nom figé au moment de l'action.
+  userName  String
+  /// Route du serveur, par exemple « PATCH /products/:id ».
+  action    String
+  area      String?
+  target    String?
+  /// { changes: [{ field, before, after }], input }
+  details   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([companyId, userId, createdAt])
+}
+
+model MessagingSettings {
+  companyId       String   @id
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  smtpHost        String?
+  smtpPort        Int      @default(465)
+  smtpUser        String?
+  /// Chiffré avec le secret du serveur.
+  smtpPassword    String?
+  fromEmail       String?
+  fromName        String?
+  smsUrl          String?
+  /// Chiffrée avec le secret du serveur.
+  smsKey          String?
+  smsSuccess      String?
+  smsDailyLimit   Int      @default(100)
+  publicUrl       String?
+  orderMessages   Boolean  @default(false)
+  loyaltyMessages Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+}
+
+enum MessageChannel {
+  sms
+  email
+}
+
+enum MessageStatus {
+  queued
+  sending
+  sent
+  failed
+}
+
+model OutgoingMessage {
+  id            String         @id @default(uuid())
+  companyId     String
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  channel       MessageChannel
+  recipient     String
+  subject       String
+  text          String
+  /// Empêche d'envoyer deux fois le même avis.
+  dedupeKey     String
+  status        MessageStatus  @default(queued)
+  attempts      Int            @default(0)
+  /// Prochain essai, ou fin du bail d'un envoi en cours.
+  nextAttemptAt DateTime       @default(now())
+  error         String?
+  createdAt     DateTime       @default(now())
+  sentAt        DateTime?
+
+  @@unique([companyId, dedupeKey])
+  @@index([status, nextAttemptAt])
+  @@index([companyId, createdAt])
+}
+
+model AccountingSettings {
+  companyId String   @id
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Comptes qui remplacent ceux proposés.
+  accounts  Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Empreinte des écritures remises au comptable : une modification ultérieure se voit.
+model AccountingExport {
+  id            String   @id @default(uuid())
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  from          String
+  to            String
+  hash          String
+  lineCount     Int
+  createdById   String
+  createdByName String
+  createdAt     DateTime @default(now())
+
+  @@index([companyId, from, to])
 }

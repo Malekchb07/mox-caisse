@@ -32,31 +32,10 @@ export const quantityOf = (item: OrderView['items'][number]) => item.preparedQua
 export const isShort = (item: OrderView['items'][number]) =>
   item.preparedQuantity !== null && item.preparedQuantity < item.quantity;
 
-function orderMessage(order: OrderView, shop: string): string {
-  const missing = order.items.filter(isShort);
-  const due = order.saleId ? 'déjà payée' : `${formatTnd(order.total)} à payer`;
-  const status = {
-    new: 'nous avons bien reçu votre commande et nous vous répondons vite.',
-    confirmed: `votre commande est acceptée (${formatTnd(order.total)}). ${order.method === 'delivery' ? `Livraison : ${order.delay ?? ''}.` : 'Nous vous prévenons dès qu’elle est prête.'}`,
-    ready:
-      (missing.length > 0
-        ? `il manque : ${missing.map((item) => `${item.productName} (${formatQuantity(item.quantity - item.preparedQuantity!, item.unit)})`).join(', ')}. `
-        : '') +
-      `votre commande est prête, ${due}.${order.method === 'pickup' ? ' Vous pouvez venir la retirer.' : ''}`,
-    shipped: `votre commande est en route, ${due}.`,
-    delivered: 'votre commande vous a été remise. Merci !',
-    cancelled: `votre commande est annulée${order.cancelReason ? ` : ${order.cancelReason}` : ''}.`,
-  }[order.status];
-  const link = order.tracking
-    ? ` Suivi : ${window.location.origin}/boutique/${order.tracking.slug}/commande/${order.tracking.token}`
-    : '';
-  return `${shop}, commande ${order.reference} : bonjour ${order.customer.name}, ${status}${link}`;
-}
-
 /** Message prêt : l'équipe l'ouvre dans son téléphone et l'envoie elle-même. */
 export function TellCustomer({ order, shop }: { order: OrderView; shop: string }) {
   const phone = international(order.customer.phone);
-  const text = encodeURIComponent(orderMessage(order, shop));
+  const text = encodeURIComponent(orderMessage(order, shop, window.location.origin));
   return (
     <>
       <a className="text-button" href={`https://wa.me/${phone}?text=${text}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>

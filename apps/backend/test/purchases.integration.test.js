@@ -18,6 +18,7 @@ const {
 const { undoMovement } = require('../dist/apps/backend/src/modules/reports/stock-report.service');
 const { purchaseAmounts } = require('../dist/packages/types/src');
 const { purgeFiscal } = require('./fiscal-test-utils');
+const { checkAccounting } = require('./accounting-check');
 
 const prisma = new PrismaClient();
 const jwtSecret = process.env.JWT_SECRET ?? 'dev-signing-secret';
@@ -508,6 +509,13 @@ test('achats, règlements, retenue et TEJ', { timeout: 60000 }, async () => {
     await call('manager', 'POST', `/expenses/${taxi.id}/cancel`);
     assert.equal((await call('manager', 'GET', '/cash-register/current')).expectedCash, 20);
     assert.equal((await call('foreign', 'GET', '/purchases')).length, 0);
+
+    // --- Export comptable : factures, avoirs et règlements retombent sur les dettes.
+    const books = await checkAccounting(call, prisma, companyId, 'accountant');
+    const owed = (await call('manager', 'GET', '/suppliers'))
+      .reduce((sum, row) => sum + millimes(row.balance), 0);
+    assert.equal(books.totals['4011'], -owed);
+    assert.notEqual(owed, 0);
   } finally {
     if (app) await app.close();
     const companies = [companyId, foreignCompanyId];
