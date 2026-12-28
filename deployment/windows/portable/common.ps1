@@ -61,8 +61,37 @@ function Start-Hidden([string]$Name, [string[]]$Arguments, [string]$WorkingDirec
   [void][Diagnostics.Process]::Start($info)
 }
 
+# Met les tables à jour, sans jamais effacer de données et sans Internet.
+function Update-Tables([string]$Database = 'caisse', [switch]$NewDatabase) {
+  $previous = $env:DATABASE_URL
+  $url = (Get-Content (Join-Path $Backend '.env') -Encoding UTF8 | Where-Object { $_ -match '^DATABASE_URL=' }) -replace '^DATABASE_URL="?([^"]*)"?$', '$1'
+  $env:DATABASE_URL = $url -replace '/caisse\?', "/$($Database)?"
+  # Moteurs fournis : Prisma ne cherche rien sur Internet.
+  $engines = Join-Path $Backend 'node_modules\@prisma\engines'
+  $env:PRISMA_QUERY_ENGINE_LIBRARY = Join-Path $engines 'query_engine-windows.dll.node'
+  $env:PRISMA_SCHEMA_ENGINE_BINARY = Join-Path $engines 'schema-engine-windows.exe'
+  $env:CHECKPOINT_DISABLE = '1'
+  $prisma = 'node_modules\prisma\build\index.js'
+  Push-Location $Backend
+  try {
+    if (!$NewDatabase) {
+      # Base antérieure aux caisses multiples (sans effet sinon).
+      & $Node $prisma db execute --file prisma/sql/001_multi_caisse.sql --schema prisma/schema.prisma | Out-Null
+    }
+    & $Node $prisma db push --skip-generate --schema prisma/schema.prisma | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'La mise en place des tables a échoué.' }
+  } finally {
+    Pop-Location
+    if ($previous) { $env:DATABASE_URL = $previous } else { Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue }
+  }
+}
+
 function Start-Caisse([switch]$OpenBrowser) {
   Start-Database
+  # Sauvegarde quotidienne par le serveur, et passerelle SMS du réseau du magasin permise.
+  $env:BACKUP_DIR = Join-Path $Root 'data\sauvegardes'
+  $env:PG_BIN_DIR = $PgBin
+  $env:ALLOW_LOCAL_SERVICES = '1'
   if (!(Test-Port $ApiPort)) {
     Start-Hidden 'backend' @('dist/apps/backend/src/main.js') $Backend
   }
@@ -74,9 +103,13 @@ function Start-Caisse([switch]$OpenBrowser) {
   if ($OpenBrowser) { Start-Process "http://localhost:$WebPort" }
 }
 
-function Stop-Caisse {
+function Stop-Servers {
   Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
     Where-Object { $_.ExecutablePath -eq $Node } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
+function Stop-Caisse {
+  Stop-Servers
   Stop-Database
 }

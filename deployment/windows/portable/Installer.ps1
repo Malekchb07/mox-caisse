@@ -104,18 +104,7 @@ try {
   Write-Step 'Mise en place des tables'
   Push-Location $Backend
   try {
-    $prisma = 'node_modules\prisma\build\index.js'
-    # Moteurs fournis : Prisma ne cherche rien sur Internet.
-    $engines = Join-Path $Backend 'node_modules\@prisma\engines'
-    $env:PRISMA_QUERY_ENGINE_LIBRARY = Join-Path $engines 'query_engine-windows.dll.node'
-    $env:PRISMA_SCHEMA_ENGINE_BINARY = Join-Path $engines 'schema-engine-windows.exe'
-    $env:CHECKPOINT_DISABLE = '1'
-    if (!$firstInstall) {
-      # Mise à jour d'une base antérieure aux caisses multiples (sans effet sinon).
-      & $Node $prisma db execute --file prisma/sql/001_multi_caisse.sql --schema prisma/schema.prisma | Out-Null
-    }
-    & $Node $prisma db push --skip-generate --schema prisma/schema.prisma
-    if ($LASTEXITCODE -ne 0) { throw 'La création des tables a échoué.' }
+    Update-Tables -NewDatabase:$firstInstall
     if ($firstInstall -and ($Demo -or (Ask 'Charger les données de démonstration (commerces et comptes de test) ?' $true))) {
       Write-Step 'Données de démonstration'
       & $Node -r dotenv/config prisma/seed.js
@@ -133,6 +122,7 @@ try {
     @{ Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Caisse POS.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
     @{ Path = (Join-Path $menu 'Caisse POS.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
     @{ Path = (Join-Path $menu 'Arrêter Caisse POS.lnk'); Script = 'Arreter.ps1'; Style = 1 },
+    @{ Path = (Join-Path $menu 'Restaurer une sauvegarde.lnk'); Script = 'Restaurer.ps1'; Style = 1 },
     @{ Path = (Join-Path $menu 'Désinstaller Caisse POS.lnk'); Script = 'Desinstaller.ps1'; Style = 1 }
   )
   foreach ($link in $links) {

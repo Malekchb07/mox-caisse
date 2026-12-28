@@ -1,5 +1,6 @@
 import {
   ORDER_METHOD_LABELS,
+  orderMessage,
   OrderView,
   PaymentMode,
 } from '@caisse/types';

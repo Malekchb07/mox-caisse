@@ -16,6 +16,7 @@ import { ProductsPage } from './pages/ProductsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SalesPage } from './pages/SalesPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
+import { ExploitationPage } from './pages/ExploitationPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ShopOrderPage } from './pages/ShopOrderPage';
 import { ShopPage } from './pages/ShopPage';
@@ -136,6 +137,14 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <OrdersPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/exploitation',
+    element: (
+      <RequireAuth>
+        <ExploitationPage />
       </RequireAuth>
     ),
   },

@@ -312,7 +312,7 @@ export function getActiveRegisterId() {
 
 export const registerStorageKey = (branchId: string) => `caisse.register.${branchId}`;
 
-async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+export async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {

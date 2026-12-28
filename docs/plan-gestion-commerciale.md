@@ -295,7 +295,40 @@ n'est pas visible depuis Internet : la boutique demande la version en ligne.
 
 ### Lot 8 — Exploitation
 
-- Sauvegarde et restauration, traçabilité des actions, export comptable, SMS et e-mail.
+Page « Exploitation » du back-office. Le propriétaire voit tout, le gérant le
+journal des actions et les messages envoyés, le comptable l'export comptable.
+
+- **Sauvegardes** (PC installé seulement) : une par jour, relue après écriture, les
+  30 dernières gardées ; à la demande ; copie à télécharger sur une clé, avec un
+  rappel si aucune copie n'a quitté le PC depuis sept jours. Restauration par le
+  menu Démarrer : la base actuelle est d'abord sauvegardée, puis gardée sous un
+  autre nom.
+- **Journal des actions** : qui a fait quoi, avec les valeurs d'avant et d'après
+  pour les fiches, les connexions et les connexions refusées. Les mots de passe
+  et les clés n'y figurent jamais. Un essai automatique vérifie que chaque route
+  qui écrit a un nom dans ce journal.
+- **Messages** : suivi des commandes par SMS et e-mail, avis de fidélité par SMS aux
+  clients qui ont donné leur accord, entre 9 h et 19 h. Tout est coupé au départ.
+  Limite de SMS par jour ; un SMS au résultat incertain n'est pas renvoyé seul.
+- **Export comptable** : écritures équilibrées, en Excel ou CSV, avec des comptes
+  modifiables. Les ventes viennent du journal fiscal, par jour et par caisse.
+  L'écran signale une période modifiée depuis son dernier export.
+- **Mise à jour d'une base existante** : `prisma db push` ajoute cinq tables ; rien
+  n'est converti.
+
+Comptes proposés d'après le
+[plan comptable tunisien publié avec Odoo](https://github.com/odoo/odoo/blob/17.0/addons/l10n_tn/data/template/account.account-tn.csv).
+Les comptes 532 (banque), 461 (attente) et 709 (remises) n'y ont pas été
+retrouvés ou vérifiés : à valider en premier par l'expert-comptable, avec :
+
+- les bons de fidélité comptés en remise quand ils servent ;
+- les paiements par carte passés directement en banque ;
+- le résumé des tickets par jour et par caisse.
+
+Non couvert : la sauvegarde de la version en ligne (celle de l'hébergeur), les photos
+des articles dans la sauvegarde, le format propre à un logiciel comptable, le
+rapprochement bancaire et les accusés de réception des SMS. Les fournisseurs de SMS
+tunisiens n'ont pas été essayés : l'adresse d'envoi se règle d'après leur documentation.
 
 ## À confirmer avant les lots 4 et 5
 
