@@ -439,24 +439,19 @@ async function seedCafeOperations(company, branch, users) {
       },
     });
     if (sale.refund) {
-      await prisma.refund.upsert({
-        where: { saleId: sale.id },
-        update: {
-          companyId: company.id,
-          branchId: branch.id,
-          amount,
-          reason: 'Remboursement de démonstration',
-          userId: manager.id,
-        },
-        create: {
-          saleId: sale.id,
-          companyId: company.id,
-          branchId: branch.id,
-          amount,
-          reason: 'Remboursement de démonstration',
-          userId: manager.id,
-        },
-      });
+      // Une vente peut avoir plusieurs retours : on ne crée celui-ci qu'une fois.
+      if (!(await prisma.refund.findFirst({ where: { saleId: sale.id } }))) {
+        await prisma.refund.create({
+          data: {
+            saleId: sale.id,
+            companyId: company.id,
+            branchId: branch.id,
+            amount,
+            reason: 'Remboursement de démonstration',
+            userId: manager.id,
+          },
+        });
+      }
     }
   }
 

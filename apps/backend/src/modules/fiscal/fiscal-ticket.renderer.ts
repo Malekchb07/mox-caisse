@@ -1,3 +1,4 @@
+import { PAYMENT_KIND_LABELS } from '@caisse/types';
 import { formatMillimes, lineTotalMillimes } from './fiscal.math';
 
 /** Contenu canonique d'un ticket, tel qu'il est chaîné dans le journal fiscal. */
@@ -81,11 +82,7 @@ const TICKET_TYPE_LABELS: Record<FiscalTicketPayload['ticketType'], string> = {
   proforma: 'PRO-FORMA - NON FISCAL',
 };
 
-const PAYMENT_LABELS: Record<string, string> = {
-  cash: 'Espèces',
-  card: 'Carte bancaire',
-  mobile: 'Paiement mobile',
-};
+const PAYMENT_LABELS: Record<string, string> = PAYMENT_KIND_LABELS;
 
 /** Centre le texte et le replie sur plusieurs lignes au lieu de le tronquer. */
 function center(text: string, width: number): string[] {

@@ -176,3 +176,38 @@ export const SAFE_MOVEMENT_LABELS: Record<SafeMovementType, string> = {
   bank_deposit: 'Remise en banque',
   withdrawal: 'Sortie',
 };
+
+/**
+ * Montants cumulés (en millimes) d'une ligne pour `quantity` unités retournées depuis
+ * la vente. La caisse et le serveur utilisent la même règle : l'aperçu est exact.
+ */
+export function returnedLineMillimes(
+  line: { unitPrice: number; quantity: number; netTotal: number },
+  quantity: number,
+): { gross: number; net: number } {
+  const unitPrice = Math.round(line.unitPrice * 1000);
+  const total = (value: number) => Math.round((unitPrice * Math.round(value * 1000)) / 1000);
+  const full = total(line.quantity);
+  const netTotal = Math.round(line.netTotal * 1000);
+  if (quantity >= line.quantity) return { gross: full, net: netTotal };
+  const gross = total(quantity);
+  const discount = full > 0 ? Math.floor(((full - netTotal) * gross) / full) : 0;
+  return { gross, net: gross - discount };
+}
+
+/** Montant rendu pour un retour supplémentaire de `quantity` sur une ligne de vente. */
+export function returnAmount(
+  item: {
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+    netTotal?: number;
+    returnedQuantity?: number;
+  },
+  quantity: number,
+): number {
+  const line = { ...item, netTotal: item.netTotal ?? item.lineTotal };
+  const before = item.returnedQuantity ?? 0;
+  const after = Math.round((before + quantity) * 1000) / 1000;
+  return (returnedLineMillimes(line, after).net - returnedLineMillimes(line, before).net) / 1000;
+}

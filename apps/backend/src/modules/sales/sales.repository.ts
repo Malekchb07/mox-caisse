@@ -18,12 +18,11 @@ import {
   toMillimes,
 } from '../fiscal/fiscal.math';
 import { PaymentInput, PaymentModesService, toPaymentPart } from '../pos/payment-modes.service';
-import { PaymentPartDto } from '../pos/pos.dto';
 import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertQuantityFitsUnit, roundQuantity } from '../stock/quantity';
 import { StockService } from '../stock/stock.service';
-import { returnedQuantities, saleInclude, SaleRecord, toSaleEvent } from './sale-event';
+import { isFullyReturned, netLineTotals, returnedQuantities, saleInclude, SaleRecord, toSaleEvent } from './sale-event';
 
 /** Tolérance d'horloge pour une vente datée par l'appareil. */
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -64,7 +63,7 @@ export type RefundInput = {
   id?: string;
   reason: string;
   lines?: Array<{ itemId: string; quantity: number; restock?: boolean }>;
-  payments?: PaymentPartDto[];
+  paymentCode?: string;
 };
 
 @Injectable()
@@ -470,14 +469,14 @@ export class SalesRepository {
       if (!existing) throw new NotFoundException('Vente introuvable.');
       const alreadyDone = input.id
         ? existing.refunds.some((refund) => refund.id === input.id)
-        : !input.lines && existing.status === 'cancelled' && existing.refunds.length > 0;
+        : !input.lines && isFullyReturned(existing);
       if (alreadyDone) {
         return toSaleEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
       }
       if (input.id && (await tx.refund.findUnique({ where: { id: input.id } }))) {
         throw new ConflictException('Cet identifiant de retour est déjà utilisé.');
       }
-      if (existing.status !== 'completed') {
+      if (existing.status !== 'completed' || isFullyReturned(existing)) {
         throw new BadRequestException(
           existing.refunds.length > 0
             ? 'Cette vente a déjà été entièrement retournée.'
@@ -487,8 +486,13 @@ export class SalesRepository {
 
       const { lines, totals, complete } = this.planReturn(existing, input.lines);
       const amount = totals.totalTtcMillimes / 1000;
-      const parts = input.payments
-        ? await this.paymentModes.resolveParts(tx, companyId, input.payments, amount)
+      const parts = input.paymentCode
+        ? await this.paymentModes.resolveParts(
+            tx,
+            companyId,
+            [{ code: input.paymentCode, amount }],
+            amount,
+          )
         : this.defaultRefundParts(existing, totals.totalTtcMillimes);
       const cashAmount = parts
         .filter((part) => part.kind === 'cash')
@@ -571,16 +575,13 @@ export class SalesRepository {
   /** Lignes et montants d'un retour ; sans demande précise, tout ce qui reste. */
   private planReturn(sale: SaleRecord, requested: RefundInput['lines']) {
     const returned = returnedQuantities(sale);
-    // Ordre stable : la remise des anciennes ventes est répartie ici, toujours de même.
-    const items = [...sale.items].sort((left, right) => (left.id < right.id ? -1 : 1));
-    const legacyTotals = items.some((item) => item.netTotal === null)
-      ? this.saleTotals(items, sale.discount)
-      : null;
+    const { items } = sale;
+    const netTotals = netLineTotals(sale);
     const wanted = new Map(requested?.map((line) => [line.itemId, line]));
     if ([...wanted.keys()].some((itemId) => !items.some((item) => item.id === itemId))) {
       throw new BadRequestException('Une des lignes à retourner n’appartient pas à cette vente.');
     }
-    const plan = items.map((item, index) => {
+    const plan = items.map((item) => {
       const before = returned.get(item.id) ?? 0;
       const remaining = roundQuantity(item.quantity - before);
       const line = wanted.get(item.id);
@@ -597,9 +598,7 @@ export class SalesRepository {
         quantity,
         remaining,
         restock: line?.restock ?? true,
-        netMillimes: legacyTotals
-          ? legacyTotals.lines[index]!.netTtcMillimes
-          : toMillimes(item.netTotal!),
+        netMillimes: netTotals.get(item.id)!,
       };
     });
     const totals = computeReturnTotals(

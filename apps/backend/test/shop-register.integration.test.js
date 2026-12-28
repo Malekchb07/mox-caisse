@@ -196,8 +196,10 @@ test(
       await giveBack({ lines: [{ itemId: line(shirt), quantity: 3 }] }, 400);
       await giveBack({ lines: [{ itemId: line(shirt), quantity: 0.5 }] }, 400);
       await giveBack({ lines: [{ itemId: randomUUID(), quantity: 1 }] }, 400);
-      const back = { id: randomUUID(), lines: [{ itemId: line(shirt), quantity: 1 }], payments: undefined };
+      const back = { id: randomUUID(), lines: [{ itemId: line(shirt), quantity: 1 }] };
+      const preview = pos.returnAmount(sale.items.find((row) => row.productId === shirt.id), 1);
       const first = await giveBack(back);
+      assert.equal(first.refundedAmount, preview);
       await giveBack(back); // renvoi : rien de plus
       assert.equal(first.status, 'completed');
       assert.equal(first.refund, undefined);
@@ -207,7 +209,7 @@ test(
       const cheeseBack = m(sale.items.find((row) => row.productId === cheese.id).netTotal) / 1000;
       const second = await giveBack({
         lines: [{ itemId: line(cheese), quantity: 0.355, restock: false }],
-        payments: [{ code: 'cash', amount: cheeseBack }],
+        paymentCode: 'cash',
       });
       assert.equal(await stock(cheese), 99.645);
       assert.equal(m(second.refundedAmount), m(first.refundedAmount) + m(cheeseBack));
@@ -257,6 +259,37 @@ test(
       await offline(24, new Date().toISOString(), 409);
       await offline(24, new Date(Date.now() - 2 * 86400000).toISOString());
 
+      // Vente d'avant les retours partiels : ni total net par ligne, ni ventilation du paiement.
+      const old = await prisma.sale.create({
+        data: {
+          id: randomUUID(), companyId, branchId, customerName: 'Ancien', subtotal: 20, discount: 0.01, amount: 19.99,
+          paymentMethod: 'card', status: 'completed',
+          items: { create: [1, 2, 3].map((n) => ({ productName: `Vieux ${n}`, unitPrice: n === 3 ? 6 : 7, quantity: 1, lineTotal: n === 3 ? 6 : 7, taxRate: 19 })) },
+          payments: { create: { companyId, branchId, amount: 19.99, method: 'card', status: 'approved' } },
+        },
+      });
+      const oldView = await boss('GET', `/sales/${old.id}`);
+      let oldBack = 0;
+      for (const item of oldView.items) {
+        const result = await boss('POST', `/sales/${old.id}/refunds`, { reason: 'Vieux', lines: [{ itemId: item.id, quantity: 1 }] });
+        oldBack = m(result.refundedAmount) - oldBack;
+        assert.equal(oldBack, m(pos.returnAmount(item, 1)));
+        oldBack = m(result.refundedAmount);
+      }
+      assert.equal(oldBack, 19990);
+      // Ancien remboursement sans détail : la vente ne peut plus rien rendre.
+      const legacyRefunded = await prisma.sale.create({
+        data: {
+          id: randomUUID(), companyId, branchId, customerName: 'Ancien', subtotal: 5, amount: 5, status: 'completed',
+          items: { create: { productName: 'Vieux', unitPrice: 5, quantity: 1, lineTotal: 5, taxRate: 19 } },
+          refunds: { create: { companyId, branchId, amount: 5, reason: 'Avant', userId } },
+        },
+        include: { items: true },
+      });
+      const legacyLine = { itemId: legacyRefunded.items[0].id, quantity: 1 };
+      await boss('POST', `/sales/${legacyRefunded.id}/refunds`, { reason: 'x', lines: [legacyLine] }, 400);
+      assert.equal((await boss('GET', `/sales/${legacyRefunded.id}`)).items[0].returnedQuantity, 1);
+
       // Paiements : lecture limitée à l'entreprise, plus aucune écriture directe.
       assert.equal((await call('owner', 'GET', '/payments', undefined, 200, true)).length, 0);
       const payments = await boss('GET', '/payments');
@@ -289,7 +322,7 @@ test(
 
       // Z juste et chaîne vérifiée.
       x = await boss('GET', '/fiscal/reports/x');
-      assert.equal(net(x, 'cash') + net(x, luncheon.code) + net(x, 'card'), 48000);
+      assert.equal(net(x, 'cash') + net(x, luncheon.code) + net(x, 'card'), 48000 - 19990);
       const z = await call('owner', 'POST', '/fiscal/closures', {});
       assert.ok(z.id ?? z.closure?.id, JSON.stringify(z).slice(0, 200));
       const verdict = await call('owner', 'POST', '/fiscal/verify', {});

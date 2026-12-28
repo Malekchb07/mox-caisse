@@ -11,6 +11,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import { PaymentKind, PAYMENT_KINDS } from '@caisse/types';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -96,8 +97,8 @@ class TrainingTicketDto {
   @Min(0)
   discount = 0;
 
-  @IsIn(['cash', 'card', 'mobile'])
-  paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
+  @IsIn([...PAYMENT_KINDS, 'mixed'])
+  paymentMethod: PaymentKind | 'mixed' = 'cash';
 
   @IsOptional()
   @Type(() => Number)

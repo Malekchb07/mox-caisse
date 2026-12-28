@@ -5,7 +5,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsBoolean,
-  IsUUID,
+  Matches,
   IsDateString,
   IsIn,
   IsInt,
@@ -170,7 +170,7 @@ export class ReturnLineDto {
 export class RefundSaleDto {
   /** Identifiant choisi par la caisse : un renvoi ne rembourse pas deux fois. */
   @IsOptional()
-  @IsUUID()
+  @Matches(/^[\w-]{8,64}$/)
   id?: string;
 
   @IsString()
@@ -188,12 +188,10 @@ export class RefundSaleDto {
   @Type(() => ReturnLineDto)
   lines?: ReturnLineDto[];
 
-  /** Modes rendus ; absents, ceux de la vente sont repris dans l'ordre. */
+  /** Mode dans lequel tout est rendu ; absent, ceux de la vente sont repris dans l'ordre. */
   @IsOptional()
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(10)
-  @ValidateNested({ each: true })
-  @Type(() => PaymentPartDto)
-  payments?: PaymentPartDto[];
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  paymentCode?: string;
 }

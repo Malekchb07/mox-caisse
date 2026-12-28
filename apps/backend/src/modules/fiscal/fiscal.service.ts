@@ -10,7 +10,7 @@ import { CashRegister, FiscalOperationType, FiscalRecord, FiscalTicketType, Pris
 import { connect } from 'node:net';
 import QRCode from 'qrcode';
 
-import { FiscalTicketRef, PaymentPart } from '@caisse/types';
+import { FiscalTicketRef, PaymentKind, PaymentPart } from '@caisse/types';
 
 import { assertQuantityFitsUnit } from '../stock/quantity';
 import { PrismaService } from '../prisma/prisma.service';
@@ -250,7 +250,7 @@ export class FiscalService implements OnModuleInit {
     input: {
       items: Array<{ productId: number; quantity: number }>;
       discount: number;
-      paymentMethod: 'cash' | 'card' | 'mobile';
+      paymentMethod: PaymentKind | 'mixed';
       amountReceived?: number;
     },
   ): Promise<FiscalTicketSummary> {

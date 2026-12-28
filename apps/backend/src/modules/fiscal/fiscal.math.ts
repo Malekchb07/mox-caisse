@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { returnedLineMillimes } from '@caisse/types';
+
 /** Taux de TVA tunisiens en vigueur (pourcentage). */
 export const TUNISIAN_VAT_RATES = [0, 7, 13, 19] as const;
 export type TunisianVatRate = (typeof TUNISIAN_VAT_RATES)[number];
@@ -158,14 +160,15 @@ export type ReturnLineInput = {
  * (TTC, HT et TVA) égale exactement celle du ticket d'origine.
  */
 export function computeReturnTotals(inputs: ReturnLineInput[]): FiscalTotals {
-  const cumulative = (input: ReturnLineInput, quantity: number) => {
-    const unitPrice = toMillimes(input.unitPriceTtc);
-    const full = lineTotalMillimes(unitPrice, input.quantity);
-    if (quantity >= input.quantity) return { gross: full, net: input.netMillimes };
-    const gross = lineTotalMillimes(unitPrice, quantity);
-    const discount = full > 0 ? Math.floor(((full - input.netMillimes) * gross) / full) : 0;
-    return { gross, net: gross - discount };
-  };
+  const cumulative = (input: ReturnLineInput, quantity: number) =>
+    returnedLineMillimes(
+      {
+        unitPrice: input.unitPriceTtc,
+        quantity: input.quantity,
+        netTotal: input.netMillimes / 1000,
+      },
+      quantity,
+    );
   const before = new Map<number, number>();
   const after = new Map<number, number>();
   const lines: FiscalLine[] = [];

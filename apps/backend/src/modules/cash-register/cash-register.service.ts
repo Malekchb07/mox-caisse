@@ -246,13 +246,20 @@ export class CashRegisterService {
       }),
       this.cashRefunds(sessionId, tx),
     ]);
-    return {
-      payments: payments.map((row) => ({
+    // Un ancien paiement n'a pas de code, et un mode a pu être renommé en cours de session.
+    const byCode = new Map<string, { method: string; label: string; count: number; amount: number }>();
+    for (const row of payments) {
+      const code = row.code ?? row.method;
+      const current = byCode.get(code);
+      byCode.set(code, {
         method: row.method,
-        label: row.label ?? PAYMENT_KIND_LABELS[row.method],
-        count: row._count._all,
-        amount: this.roundTnd(row._sum.amount ?? 0),
-      })),
+        label: row.label ?? current?.label ?? PAYMENT_KIND_LABELS[row.method],
+        count: (current?.count ?? 0) + row._count._all,
+        amount: this.roundTnd((current?.amount ?? 0) + (row._sum.amount ?? 0)),
+      });
+    }
+    return {
+      payments: [...byCode.values()],
       cashRefunds: refunds,
     };
   }
