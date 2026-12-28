@@ -155,10 +155,51 @@ Non couvert : fournisseurs non résidents, achats en devises, retenue de 25 % su
 la TVA. Le fichier TEJ a été comparé au texte du cahier des charges, pas au
 schéma XSD officiel ni à la plateforme.
 
-### Lot 5 — Ventes sur pièces et crédit client
+### Lot 5 — Ventes sur pièces et crédit client (réalisé le 28/12/2026)
 
 - Devis, commande, livraison, facture, avoir et transformations.
 - Matricule fiscal, échéancier, acomptes, solde, traites, prix par convention.
+
+**Terminé quand** : le solde d'un client égale ses pièces moins ses règlements,
+au millime près, et la série des factures n'a ni trou ni retour en arrière.
+
+Vérifié par `apps/backend/test/selling.integration.test.js`.
+
+- **Pièces** : numéro continu par type (DV, CC, BL, RC, FC, AV). Seuls un devis
+  ou une commande restent en brouillon. Une facture ou un avoir émis ne s'annule
+  jamais et ne peut pas être daté avant le précédent : on corrige par un avoir.
+  Vendeur et client sont recopiés dans la pièce au moment de l'émission.
+- **Stock** : la livraison et le retour le font bouger ; la facture seulement
+  pour les articles sans bon de livraison ; l'avoir si la marchandise revient.
+- **Crédit** : plafond par client, contrôlé à la livraison et à la facture, sauf
+  accord explicite. Les livraisons non facturées comptent dans le plafond.
+- **Règlements** : mêmes modes que pour les fournisseurs. Le surplus est un
+  acompte ; un chèque ou une traite impayés s'annulent et la pièce redevient due.
+  La retenue gardée par le client se saisit avec le numéro de son certificat.
+- **Caisse** : le mode « Crédit client » est absent au départ ; on l'ajoute dans
+  « Réglages de caisse ». La caisse vérifie le plafond avec le dernier solde
+  connu. Il n'est pas proposé pour l'encaissement des tables.
+- **Facture d'un ticket** : elle reprend le journal fiscal, sans seconde vente ni
+  seconde TVA. Un retour en caisse crée l'avoir correspondant.
+- **Prix convenus** : prix fixe d'un article, ou remise sur un article, une
+  famille ou tout. Ils valent pour les pièces du back-office, pas à la caisse.
+- **TVA** : l'onglet « TVA » compte les factures hors tickets ; les rapports et
+  les Z gardent la TVA de la caisse. Les deux s'additionnent.
+- **Mise à jour d'une base existante** : `prisma db push` ajoute cinq tables et
+  des champs vides à la fiche client ; rien n'est converti.
+
+À confirmer avec un expert-comptable :
+
+- le timbre proposé (1 TND par facture, 0 sur un avoir), modifiable à la saisie ;
+  des montants différents s'appliquent aux grandes surfaces depuis 2026 ;
+- les mentions de l'avoir et la numérotation par entreprise plutôt que par
+  établissement ;
+- la date de TVA d'une livraison facturée plus tard.
+
+Non couvert : la facture électronique (El Fatoora / TTN). Les factures émises ici
+sont des factures papier ; une entreprise soumise à la facture électronique ne
+peut pas s'en contenter. Ne sont pas couverts non plus les ventes en devises et à
+l'export, et l'envoi des pièces par e-mail.
 
 ### Lot 6 — Fidélité
 
