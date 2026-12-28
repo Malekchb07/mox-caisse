@@ -132,7 +132,7 @@ export default function LoginScreen() {
                   textAlign: 'center',
                 }}
               >
-                {companyName ?? 'Caisse POS'}
+                {companyName ?? 'MoxCaisse'}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
                 <View
@@ -150,7 +150,7 @@ export default function LoginScreen() {
                 </View>
                 <Text style={{ color: colors.textSecondary, fontSize: 16 }}>
                   Powered by{' '}
-                  <Text style={{ color: colors.primary, fontWeight: '700' }}>Caisse POS</Text>
+                  <Text style={{ color: colors.primary, fontWeight: '700' }}>MoxCaisse</Text>
                 </Text>
               </View>
             </View>

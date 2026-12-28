@@ -9,6 +9,7 @@ import {
 import { Prisma, ProductUnit, StockMovement, StockMovementReason } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { retryStartup } from '../prisma/retry-startup';
 import { roundQuantity } from './quantity';
 
 type Tx = Prisma.TransactionClient;
@@ -60,7 +61,11 @@ export class StockService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Reprend les bases antérieures aux dépôts ; sans effet quand tout est à jour. */
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): Promise<void> {
+    return retryStartup(() => this.catchUp());
+  }
+
+  private async catchUp(): Promise<void> {
     await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('caisse_stock_backfill'))::text AS locked`;

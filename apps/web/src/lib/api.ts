@@ -12,7 +12,7 @@ import type {
 } from '@caisse/types';
 
 const configuredApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
-const API_BASE_URL =
+export const API_BASE_URL =
   configuredApiUrl ||
   (typeof window === 'undefined'
     ? 'http://localhost:3000'

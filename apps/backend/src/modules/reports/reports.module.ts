@@ -9,5 +9,6 @@ import { StockReportService } from './stock-report.service';
   imports: [PrismaModule],
   controllers: [ReportsController],
   providers: [SalesReportService, StockReportService],
+  exports: [SalesReportService],
 })
 export class ReportsModule {}

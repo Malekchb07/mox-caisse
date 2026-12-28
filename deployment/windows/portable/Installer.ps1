@@ -1,4 +1,4 @@
-# Installe Caisse POS sur ce PC, sans Internet : serveur, back-office et base
+# Installe MoxCaisse sur ce PC, sans Internet : serveur, back-office et base
 # PostgreSQL locale (port 55432, accessible uniquement depuis ce PC).
 # Relancer l'installateur met à jour l'application en gardant les données.
 param([string]$Destination = (Join-Path $env:LOCALAPPDATA 'CaissePOS'), [switch]$Demo, [switch]$Quiet, [switch]$NoShortcuts)
@@ -22,7 +22,7 @@ function New-Secret([int]$Bytes) {
 }
 
 try {
-  Write-Host 'Installation de Caisse POS (hors ligne)' -ForegroundColor Green
+  Write-Host 'Installation de MoxCaisse (hors ligne)' -ForegroundColor Green
   Write-Host "Dossier d'installation : $Destination"
 
   # Installation terminée = marqueur écrit à la toute fin. Une installation
@@ -116,14 +116,20 @@ try {
   Write-Step 'Raccourcis'
   $shell = New-Object -ComObject WScript.Shell
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Caisse POS'
+  $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'MoxCaisse'
+  # Raccourcis de l'ancien nom, « Caisse POS ».
+  $oldName = 'Caisse POS'
+  Remove-Item -Recurse -Force (Join-Path ([Environment]::GetFolderPath('Programs')) $oldName) -ErrorAction SilentlyContinue
+  foreach ($place in 'Desktop', 'Startup') {
+    Remove-Item -Force (Join-Path ([Environment]::GetFolderPath($place)) "$oldName.lnk") -ErrorAction SilentlyContinue
+  }
   New-Item -ItemType Directory -Force -Path $menu | Out-Null
   $links = @(
-    @{ Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Caisse POS.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
-    @{ Path = (Join-Path $menu 'Caisse POS.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
-    @{ Path = (Join-Path $menu 'Arrêter Caisse POS.lnk'); Script = 'Arreter.ps1'; Style = 1 },
+    @{ Path = (Join-Path ([Environment]::GetFolderPath('Desktop')) 'MoxCaisse.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
+    @{ Path = (Join-Path $menu 'MoxCaisse.lnk'); Script = 'Demarrer.ps1'; Style = 7 },
+    @{ Path = (Join-Path $menu 'Arrêter MoxCaisse.lnk'); Script = 'Arreter.ps1'; Style = 1 },
     @{ Path = (Join-Path $menu 'Restaurer une sauvegarde.lnk'); Script = 'Restaurer.ps1'; Style = 1 },
-    @{ Path = (Join-Path $menu 'Désinstaller Caisse POS.lnk'); Script = 'Desinstaller.ps1'; Style = 1 }
+    @{ Path = (Join-Path $menu 'Désinstaller MoxCaisse.lnk'); Script = 'Desinstaller.ps1'; Style = 1 }
   )
   foreach ($link in $links) {
     $shortcut = $shell.CreateShortcut($link.Path)
@@ -133,8 +139,8 @@ try {
     $shortcut.WindowStyle = $link.Style
     $shortcut.Save()
   }
-  if (Ask "Démarrer Caisse POS automatiquement à l'ouverture de session ?" $true) {
-    $startup = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Caisse POS.lnk'))
+  if (Ask "Démarrer MoxCaisse automatiquement à l'ouverture de session ?" $true) {
+    $startup = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'MoxCaisse.lnk'))
     $startup.TargetPath = $powershell
     $startup.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `". '$(Join-Path $Root 'common.ps1')'; Start-Caisse`""
     $startup.WindowStyle = 7
@@ -144,11 +150,11 @@ try {
 
   Set-Content -Path $marker -Value (Get-Date -Format o)
 
-  Write-Step 'Démarrage de Caisse POS'
+  Write-Step 'Démarrage de MoxCaisse'
   Start-Caisse -OpenBrowser:(!$NoShortcuts)
 
   Write-Host "`nInstallation terminée." -ForegroundColor Green
-  Write-Host "Back-office : http://localhost:$WebPort (raccourci « Caisse POS » sur le bureau)"
+  Write-Host "Back-office : http://localhost:$WebPort (raccourci « MoxCaisse » sur le bureau)"
   Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } |
     ForEach-Object { Write-Host "Depuis une tablette du même Wi-Fi : http://$($_.IPAddress):$WebPort (après ouverture du pare-feu)" }

@@ -330,6 +330,15 @@ des articles dans la sauvegarde, le format propre à un logiciel comptable, le
 rapprochement bancaire et les accusés de réception des SMS. Les fournisseurs de SMS
 tunisiens n'ont pas été essayés : l'adresse d'envoi se règle d'après leur documentation.
 
+### Connexions avec d'autres outils (réalisé le 29/12/2026)
+
+Clés d'accès par outil, API `/v1`, connexion MCP pour Claude, outils prévenus d'un
+changement, et questions à Claude depuis le back-office. Détails et limites :
+[Connexions](connexions-api.md).
+
+- **Mise à jour d'une base existante** : `prisma db push` ajoute cinq tables, une colonne
+  facultative sur les commandes et une origine de commande ; rien n'est converti.
+
 ## À confirmer avant les lots 4 et 5
 
 Taux et seuils de retenue à la source, droit de timbre, mentions des factures,

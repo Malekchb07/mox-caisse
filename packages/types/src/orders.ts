@@ -17,6 +17,7 @@ export const ORDER_CHANNEL_LABELS = {
   phone: 'Téléphone',
   social: 'Réseaux sociaux',
   counter: 'Au magasin',
+  external: 'Outil relié',
 } as const;
 export type OrderChannel = keyof typeof ORDER_CHANNEL_LABELS;
 
@@ -99,6 +100,8 @@ export interface OrderEvent {
 export interface OrderView {
   id: string;
   reference: string;
+  /** Numéro de la commande dans l'outil relié qui l'a envoyée. */
+  externalId: string | null;
   status: OrderStatus;
   channel: OrderChannel;
   method: OrderMethod;

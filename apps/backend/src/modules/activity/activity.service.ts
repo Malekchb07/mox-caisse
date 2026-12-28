@@ -10,7 +10,8 @@ import type { ActivityQueryDto } from './activity.dto';
 
 const PAGE = 100;
 export type ActivityDetails = { changes?: ActivityChange[]; input?: Record<string, unknown> };
-type Actor = { companyId: string; branchId?: string | null; id: string };
+/** Un utilisateur, ou un outil externe désigné par le nom de sa clé. */
+type Actor = { companyId: string; branchId?: string | null } & ({ id: string } | { name: string });
 
 @Injectable()
 export class ActivityService {
@@ -30,8 +31,8 @@ export class ActivityService {
         data: {
           companyId: actor.companyId,
           branchId: actor.branchId,
-          userId: actor.id,
-          userName: await userDisplayName(this.prisma, actor.id),
+          userId: 'id' in actor ? actor.id : null,
+          userName: 'id' in actor ? await userDisplayName(this.prisma, actor.id) : actor.name,
           action,
           area: ACTIVITY_ACTIONS[action]?.[0] ?? null,
           target: target?.slice(0, 200) ?? null,

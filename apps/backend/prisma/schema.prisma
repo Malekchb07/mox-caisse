@@ -191,6 +191,10 @@ model Company {
   messages           OutgoingMessage[]
   accountingSettings AccountingSettings?
   accountingExports  AccountingExport[]
+  apiKeys            ApiKey[]
+  webhooks           Webhook[]
+  assistantSettings  AssistantSettings?
+  assistantUsage     AssistantUsage[]
 }
 
 model Product {
@@ -308,6 +312,8 @@ model Branch {
   customerPayments   CustomerPayment[]
   customerOrders     CustomerOrder[]
   deliveryRuns       DeliveryRun[]
+  apiKeys            ApiKey[]
+  webhooks           Webhook[]
 }
 
 /// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
@@ -1803,6 +1809,8 @@ enum OrderChannel {
   phone
   social
   counter
+  /// Envoyée par un outil relié avec une clé d'accès.
+  external
 }
 
 enum OrderMethod {
@@ -1823,6 +1831,8 @@ model CustomerOrder {
   token           String               @unique
   status          OrderStatus          @default(new)
   channel         OrderChannel
+  /// Numéro de la commande dans l'outil qui l'a envoyée.
+  externalId      String?
   method          OrderMethod
   customerId      Int?
   customer        Client?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
@@ -2032,4 +2042,89 @@ model AccountingExport {
   createdAt     DateTime @default(now())
 
   @@index([companyId, from, to])
+}
+
+/// Clé remise à un outil externe. Seule son empreinte est gardée : elle ne s'affiche qu'une fois.
+model ApiKey {
+  id            String    @id @default(uuid())
+  companyId     String
+  company       Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId      String
+  branch        Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name          String
+  /// Début de la clé, pour la reconnaître.
+  prefix        String
+  keyHash       String    @unique
+  scopes        String[]
+  createdByName String
+  createdAt     DateTime  @default(now())
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+  lastUsedAt    DateTime?
+
+  @@index([companyId, createdAt])
+}
+
+/// Outil externe que la caisse prévient d'un changement.
+model Webhook {
+  id            String            @id @default(uuid())
+  companyId     String
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId      String
+  branch        Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name          String
+  url           String
+  events        String[]
+  /// Clé donnée par l'outil, chiffrée avec le secret du serveur.
+  toolKey       String?
+  toolKeyHeader String            @default("Authorization")
+  /// Secret de signature des envois, chiffré.
+  signingSecret String
+  isActive      Boolean           @default(true)
+  /// Les articles modifiés jusqu'à cet instant sont déjà en file d'envoi.
+  productCursor DateTime          @default(now())
+  createdAt     DateTime          @default(now())
+  deliveries    WebhookDelivery[]
+
+  @@index([companyId])
+  @@index([branchId, isActive])
+}
+
+/// Avis à envoyer. Son contenu est lu au départ : il porte toujours le dernier état.
+model WebhookDelivery {
+  id            String        @id @default(uuid())
+  webhookId     String
+  webhook       Webhook       @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+  event         String
+  orderId       String?
+  productIds    Int[]
+  status        MessageStatus @default(queued)
+  attempts      Int           @default(0)
+  /// Prochain essai, ou fin du bail d'un envoi en cours.
+  nextAttemptAt DateTime      @default(now())
+  error         String?
+  createdAt     DateTime      @default(now())
+  sentAt        DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([webhookId, createdAt])
+}
+
+/// Clé Claude du propriétaire, chiffrée avec le secret du serveur.
+model AssistantSettings {
+  companyId  String   @id
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  apiKey     String?
+  dailyLimit Int      @default(30)
+  updatedAt  DateTime @updatedAt
+}
+
+model AssistantUsage {
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Jour à Tunis, AAAA-MM-JJ.
+  day       String
+  questions Int     @default(0)
+
+  @@id([companyId, day])
 }

@@ -1,4 +1,4 @@
-export const POS_SYSTEM_NAME = 'Caisse POS SaaS';
+export const POS_SYSTEM_NAME = 'MoxCaisse';
 
 export function createSyncQueueKey(entity: string, id: string): string {
   return `${entity}:${id}`;

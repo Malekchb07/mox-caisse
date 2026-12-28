@@ -1,10 +1,13 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
-Write-Host 'Désinstallation de Caisse POS' -ForegroundColor Yellow
+Write-Host 'Désinstallation de MoxCaisse' -ForegroundColor Yellow
 Stop-Caisse
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Caisse POS'
-Remove-Item -Recurse -Force $menu -ErrorAction SilentlyContinue
-Remove-Item -Force (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Caisse POS.lnk') -ErrorAction SilentlyContinue
-Remove-Item -Force (Join-Path ([Environment]::GetFolderPath('Startup')) 'Caisse POS.lnk') -ErrorAction SilentlyContinue
+# « Caisse POS » : ancien nom.
+foreach ($name in 'MoxCaisse', 'Caisse POS') {
+  Remove-Item -Recurse -Force (Join-Path ([Environment]::GetFolderPath('Programs')) $name) -ErrorAction SilentlyContinue
+  foreach ($place in 'Desktop', 'Startup') {
+    Remove-Item -Force (Join-Path ([Environment]::GetFolderPath($place)) "$name.lnk") -ErrorAction SilentlyContinue
+  }
+}
 foreach ($dir in 'app', 'runtime', 'pgsql') { Remove-Item -Recurse -Force (Join-Path $Root $dir) -ErrorAction SilentlyContinue }
 Write-Host "Application retirée. Les données (journal fiscal, ventes) sont conservées dans :" -ForegroundColor Green
 Write-Host "  $(Join-Path $Root 'data')"

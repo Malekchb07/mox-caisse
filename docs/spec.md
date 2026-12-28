@@ -1,4 +1,4 @@
-# Spécification — Fiabilisation de Caisse POS
+# Spécification — Fiabilisation de MoxCaisse
 
 **Date** : 2026-12-01  
 **Statut** : Base de planification  

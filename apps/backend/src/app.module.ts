@@ -8,6 +8,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { BackupModule } from './modules/backup/backup.module';
 import { BranchesModule } from './modules/branches/branches.module';
 import { CompaniesModule } from './modules/companies/companies.module';
+import { ConnectionsModule } from './modules/connections/connections.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { FiscalModule } from './modules/fiscal/fiscal.module';
@@ -59,6 +60,7 @@ import { UsersModule } from './modules/users/users.module';
     MessagingModule,
     AccountingModule,
     BackupModule,
+    ConnectionsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

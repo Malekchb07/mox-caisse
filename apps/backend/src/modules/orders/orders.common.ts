@@ -9,6 +9,7 @@ import {
   runReference,
   StoreSettings,
   tunisianPhone,
+  WebhookEvent,
 } from '@caisse/types';
 
 import { fromMillimes, lineTotalMillimes, toMillimes } from '../fiscal/fiscal.math';
@@ -49,6 +50,19 @@ export async function addEvent(
   await tx.customerOrderEvent.create({
     data: { orderId, label, userId, byName: userId ? await userDisplayName(tx, userId) : null },
   });
+  // Chaque étape d'une commande passe ici : les outils reliés sont prévenus avec elle.
+  const { branchId } = await tx.customerOrder.findUniqueOrThrow({
+    where: { id: orderId },
+    select: { branchId: true },
+  });
+  const webhooks = await tx.webhook.findMany({
+    where: { branchId, isActive: true, events: { has: 'order.changed' satisfies WebhookEvent } },
+    select: { id: true },
+  });
+  if (webhooks.length === 0) return;
+  await tx.webhookDelivery.createMany({
+    data: webhooks.map(({ id }) => ({ webhookId: id, event: 'order.changed', orderId })),
+  });
 }
 
 export function requirePhone(raw: string): string {
@@ -77,6 +91,7 @@ export function toOrderView(order: OrderRecord, slug: string | null): OrderView 
   return {
     id: order.id,
     reference: orderReference(order.number),
+    externalId: order.externalId,
     status: order.status,
     channel: order.channel,
     method: order.method,

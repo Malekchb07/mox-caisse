@@ -91,7 +91,7 @@ export class ShopOrderDto extends OrderContentDto {
 
 export class StaffOrderDto extends OrderContentDto {
   @IsIn(['phone', 'social', 'counter'])
-  channel!: Exclude<OrderChannel, 'online'>;
+  channel!: Exclude<OrderChannel, 'online' | 'external'>;
 
   @IsOptional()
   @IsInt()

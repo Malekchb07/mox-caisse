@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns';
-import { get as httpGet } from 'node:http';
-import { get as httpsGet } from 'node:https';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, LookupFunction } from 'node:net';
 
 /** Sur un PC installé, une passerelle SMS du réseau du magasin est permise. */
@@ -41,14 +41,24 @@ export function assertOutside(host: string): void {
   if (isIP(address) && isInternal(address)) throw refusal();
 }
 
-export function request(url: URL, timeoutMs: number): Promise<{ status: number; body: string }> {
+/** Lecture, ou envoi si `post` est donné. Une redirection n'est jamais suivie. */
+export function request(
+  url: URL,
+  timeoutMs: number,
+  post?: { headers: Record<string, string>; body: string },
+): Promise<{ status: number; body: string }> {
   assertOutside(url.hostname);
   if (url.protocol !== 'https:' && !localServicesAllowed()) {
-    throw new Error('L’adresse du fournisseur doit commencer par https://.');
+    throw new Error('L’adresse doit commencer par https://.');
   }
   return new Promise((done, fail) => {
-    const get = url.protocol === 'https:' ? httpsGet : httpGet;
-    const call = get(url, { lookup: outsideLookup }, (response) => {
+    const open = url.protocol === 'https:' ? httpsRequest : httpRequest;
+    const options = {
+      lookup: outsideLookup,
+      method: post ? 'POST' : 'GET',
+      headers: post ? { ...post.headers, 'Content-Length': Buffer.byteLength(post.body) } : {},
+    };
+    const call = open(url, options, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk: string) => {
@@ -61,5 +71,6 @@ export function request(url: URL, timeoutMs: number): Promise<{ status: number; 
     const timer = setTimeout(() => call.destroy(new Error('Pas de réponse à temps.')), timeoutMs);
     call.on('error', fail);
     call.on('close', () => clearTimeout(timer));
+    call.end(post?.body);
   });
 }

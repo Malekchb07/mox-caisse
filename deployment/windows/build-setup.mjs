@@ -1,6 +1,6 @@
-// Construit l'installateur hors ligne de Caisse POS pour Windows :
+// Construit l'installateur hors ligne de MoxCaisse pour Windows :
 //   node deployment/windows/build-setup.mjs [--out E:\]
-// Résultat : deployment/windows/out/CaissePOS-Setup.exe (et le dossier CaissePOS
+// Résultat : deployment/windows/out/MoxCaisse-Setup.exe (et le dossier CaissePOS
 // prêt à copier). Utilise le Node.js et le PostgreSQL de ce PC : aucun
 // téléchargement autre que les paquets npm de production du serveur.
 import { execFileSync } from 'node:child_process';
@@ -106,7 +106,7 @@ for (const file of fs.readdirSync(path.join(here, 'portable'))) {
 }
 
 step('Archive et installateur .exe');
-const exe = path.join(outDir, 'CaissePOS-Setup.exe');
+const exe = path.join(outDir, 'MoxCaisse-Setup.exe');
 // IExpress ne supporte pas les chemins avec espaces : il travaille dans %TEMP%.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'caisse-sfx-'));
 const zip = path.join(work, 'CaissePOS.zip');
@@ -119,7 +119,7 @@ fs.writeFileSync(
     'set "T=%TEMP%\\CaissePOS-setup"',
     'if exist "%T%" rmdir /s /q "%T%"',
     'mkdir "%T%"',
-    'echo Extraction de Caisse POS...',
+    'echo Extraction de MoxCaisse...',
     'tar.exe -xf "%~dp0CaissePOS.zip" -C "%T%"',
     'call "%T%\\CaissePOS\\Installer.cmd"',
     'rmdir /s /q "%T%"',
@@ -127,7 +127,7 @@ fs.writeFileSync(
   ].join('\r\n'),
 );
 const sed = path.join(work, 'setup.sed');
-const built = path.join(work, 'CaissePOS-Setup.exe');
+const built = path.join(work, 'MoxCaisse-Setup.exe');
 fs.writeFileSync(
   sed,
   [
@@ -139,7 +139,7 @@ fs.writeFileSync(
     'PostInstallCmd=%PostInstallCmd%', 'AdminQuietInstCmd=%AdminQuietInstCmd%', 'UserQuietInstCmd=%UserQuietInstCmd%',
     'SourceFiles=SourceFiles',
     '[Strings]', 'InstallPrompt=', 'DisplayLicense=', 'FinishMessage=',
-    `TargetName=${built}`, 'FriendlyName=Installation de Caisse POS', 'AppLaunched=cmd.exe /c setup.cmd',
+    `TargetName=${built}`, 'FriendlyName=Installation de MoxCaisse', 'AppLaunched=cmd.exe /c setup.cmd',
     'PostInstallCmd=<None>', 'AdminQuietInstCmd=', 'UserQuietInstCmd=',
     'FILE0="setup.cmd"', 'FILE1="CaissePOS.zip"',
     '[SourceFiles]', `SourceFiles0=${work}\\`, '[SourceFiles0]', '%FILE0%=', '%FILE1%=', '',
@@ -159,6 +159,6 @@ console.log(`\nInstallateur : ${exe} (${size(exe)})`);
 
 if (copyTo) {
   step(`Copie sur ${copyTo}`);
-  fs.copyFileSync(exe, path.join(copyTo, 'CaissePOS-Setup.exe'));
+  fs.copyFileSync(exe, path.join(copyTo, 'MoxCaisse-Setup.exe'));
   fs.copyFileSync(path.join(here, 'portable-LISEZMOI.txt'), path.join(copyTo, 'LISEZMOI.txt'));
 }

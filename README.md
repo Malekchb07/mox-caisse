@@ -1,6 +1,6 @@
-# Caisse POS SaaS
+# MoxCaisse
 
-**Caisse POS** est une application de point de vente (POS) destinée aux commerces tunisiens. Elle vise à réunir dans un même outil l’encaissement, le suivi des ventes et la gestion quotidienne d’un établissement. Les profils ciblés comprennent notamment les épiceries, supérettes, boutiques, cafés, restaurants, fast-foods et pâtisseries. La devise métier utilisée est le dinar tunisien (TND).
+**MoxCaisse** est une application de point de vente (POS) destinée aux commerces tunisiens. Elle vise à réunir dans un même outil l’encaissement, le suivi des ventes et la gestion quotidienne d’un établissement. Les profils ciblés comprennent notamment les épiceries, supérettes, boutiques, cafés, restaurants, fast-foods et pâtisseries. La devise métier utilisée est le dinar tunisien (TND).
 
 Le dépôt est organisé en monorepo : il rassemble l’application mobile, l’API backend et des packages TypeScript partagés. Le projet évolue vers une plateforme multi-entreprises et multi-établissements, avec des écrans adaptés au type de commerce et au rôle de l’utilisateur.
 
@@ -159,6 +159,7 @@ Le sélecteur de photos utilise `expo-image-picker`. Après son ajout, reconstru
 
 ## Documentation complémentaire
 
+- [Connexions : clés d’accès, API, marketplace et Claude](docs/connexions-api.md)
 - [Architecture proposée](docs/architecture.md) : principes, objectifs offline-first, modèle multi-entreprise et évolutions envisagées.
 - [Types d’espace de travail](packages/types/src/workspace.ts) : types de commerce, rôles, modules et règles d’accès à l’interface.
 - [Guide d’intégration mobile](apps/mobile/README-INTEGRATION.md) : informations d’intégration et limites de certaines fonctionnalités.

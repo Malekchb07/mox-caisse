@@ -40,7 +40,7 @@ export function LoginPage() {
   return (
     <div className="auth-shell">
       <form className="auth-card" onSubmit={onSubmit}>
-        <p className="eyebrow">Caisse POS</p>
+        <p className="eyebrow">MoxCaisse</p>
         <h1>Connexion</h1>
         <p className="muted">
           Après authentification, le système ouvre l’espace correspondant à l’établissement et au rôle.

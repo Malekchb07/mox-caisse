@@ -430,7 +430,7 @@ export default function SettingsScreen() {
 
         <View style={[s.card, { marginTop: 16 }]}>
           <Text style={s.sectionTitle}>À propos</Text>
-          <Line label="Application" value="Caisse POS" />
+          <Line label="Application" value="MoxCaisse" />
           <Line label="Devise" value="TND" />
         </View>
       </ScrollView>

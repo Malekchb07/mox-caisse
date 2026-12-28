@@ -1,4 +1,4 @@
-# Chemins et fonctions partagés par l'installateur et le lanceur Caisse POS.
+# Chemins et fonctions partagés par l'installateur et le lanceur MoxCaisse.
 $ErrorActionPreference = 'Stop'
 $script:Root = $PSScriptRoot
 $script:Node = Join-Path $Root 'runtime\node.exe'
