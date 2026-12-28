@@ -79,6 +79,7 @@ try {
 
   Write-Step 'Démarrage de la base'
   Start-Database
+  $backup = $null
   $env:PGPASSWORD = Get-Content $passwordFile -Raw
   try {
     $exists = & (Join-Path $PgBin 'psql.exe') -h localhost -p $PgPort -U caisse -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = 'caisse'"
@@ -86,12 +87,29 @@ try {
       & (Join-Path $PgBin 'createdb.exe') -h localhost -p $PgPort -U caisse caisse
       if ($LASTEXITCODE -ne 0) { throw 'Création de la base « caisse » impossible.' }
     }
+    if (!$firstInstall) {
+      # Aucune modification de la base sans une sauvegarde relue avec succès.
+      Write-Step 'Sauvegarde des données avant la mise à jour'
+      $backups = Join-Path $Root 'data\sauvegardes'
+      New-Item -ItemType Directory -Force -Path $backups | Out-Null
+      $backup = Join-Path $backups "caisse-avant-mise-a-jour-$(Get-Date -Format 'yyyy-MM-dd-HHmmss').dump"
+      & (Join-Path $PgBin 'pg_dump.exe') -h localhost -p $PgPort -U caisse -Fc -f $backup caisse
+      if ($LASTEXITCODE -ne 0) { throw "La sauvegarde a échoué : la base n'a pas été modifiée." }
+      & (Join-Path $PgBin 'pg_restore.exe') --list $backup | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "La sauvegarde est illisible : la base n'a pas été modifiée." }
+      Write-Host "Sauvegarde : $backup"
+    }
   } finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
 
   Write-Step 'Mise en place des tables'
   Push-Location $Backend
   try {
     $prisma = 'node_modules\prisma\build\index.js'
+    # Moteurs fournis : Prisma ne cherche rien sur Internet.
+    $engines = Join-Path $Backend 'node_modules\@prisma\engines'
+    $env:PRISMA_QUERY_ENGINE_LIBRARY = Join-Path $engines 'query_engine-windows.dll.node'
+    $env:PRISMA_SCHEMA_ENGINE_BINARY = Join-Path $engines 'schema-engine-windows.exe'
+    $env:CHECKPOINT_DISABLE = '1'
     if (!$firstInstall) {
       # Mise à jour d'une base antérieure aux caisses multiples (sans effet sinon).
       & $Node $prisma db execute --file prisma/sql/001_multi_caisse.sql --schema prisma/schema.prisma | Out-Null
@@ -137,7 +155,7 @@ try {
   Set-Content -Path $marker -Value (Get-Date -Format o)
 
   Write-Step 'Démarrage de Caisse POS'
-  Start-Caisse -OpenBrowser
+  Start-Caisse -OpenBrowser:(!$NoShortcuts)
 
   Write-Host "`nInstallation terminée." -ForegroundColor Green
   Write-Host "Back-office : http://localhost:$WebPort (raccourci « Caisse POS » sur le bureau)"
@@ -145,6 +163,7 @@ try {
     Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' } |
     ForEach-Object { Write-Host "Depuis une tablette du même Wi-Fi : http://$($_.IPAddress):$WebPort (après ouverture du pare-feu)" }
   Write-Host "Journaux : $Logs"
+  if ($backup) { Write-Host "Sauvegarde d'avant la mise à jour : $backup" }
 } catch {
   Write-Host "`nÉCHEC : $_" -ForegroundColor Red
   Write-Host "Rien n'est perdu : corrigez le problème puis relancez l'installateur."

@@ -21,10 +21,12 @@ Ensuite : raccourci « Caisse POS » sur le bureau pour démarrer, et menu
 Démarrer > Caisse POS pour arrêter ou désinstaller.
 
 Mettre à jour : relancer un CaissePOS-Setup.exe plus récent. Les données
-(ventes, journal fiscal) sont conservées.
+(ventes, journal fiscal) sont conservées. Une sauvegarde est faite avant, dans
+data\sauvegardes : copiez-la aussi sur un autre support.
 
 Emplacement : %LOCALAPPDATA%\CaissePOS
   data\postgres  base de données (journal fiscal : à sauvegarder, ne jamais supprimer)
+  data\sauvegardes  sauvegardes faites avant chaque mise à jour
   data\logs      journaux en cas de problème
 
 Chaque PC installé a sa propre base et ses propres caisses : les ventes d'un PC

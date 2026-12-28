@@ -50,6 +50,19 @@ const typesDir = path.join(backend, 'node_modules/@caisse/types');
 fs.mkdirSync(typesDir, { recursive: true });
 fs.copyFileSync(path.join(repo, 'packages/types/package.json'), path.join(typesDir, 'package.json'));
 copy(path.join(repo, 'packages/types/dist'), path.join(typesDir, 'dist'));
+// Moteurs Prisma déjà présents dans le projet : évite de les télécharger.
+const enginesFrom = path.join(repo, 'node_modules/@prisma/engines');
+const enginesTo = path.join(backend, 'node_modules/@prisma/engines');
+const engineVersion = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
+if (engineVersion(enginesFrom) !== engineVersion(enginesTo)) {
+  throw new Error('Versions de Prisma différentes : lancez « npm install » à la racine du projet.');
+}
+for (const file of fs.readdirSync(enginesFrom)) {
+  if (/\.(node|exe)$/.test(file)) fs.copyFileSync(path.join(enginesFrom, file), path.join(enginesTo, file));
+}
+process.env.PRISMA_QUERY_ENGINE_LIBRARY = path.join(enginesTo, 'query_engine-windows.dll.node');
+process.env.PRISMA_SCHEMA_ENGINE_BINARY = path.join(enginesTo, 'schema-engine-windows.exe');
+process.env.CHECKPOINT_DISABLE = '1';
 // Client Prisma généré pour ce schéma, moteurs Windows inclus. Le moteur de
 // bcrypt est installé par son script (ignoré plus haut) : on le relance seul.
 run(process.execPath, ['node_modules/prisma/build/index.js', 'generate', '--schema', 'prisma/schema.prisma'], backend);
