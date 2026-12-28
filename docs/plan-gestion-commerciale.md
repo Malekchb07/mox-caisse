@@ -64,7 +64,7 @@ le total, et l'inventaire ramène le stock à la quantité comptée.
 - La vente au poids se saisit sur la caisse mobile ; les tables de restaurant
   restent en quantités entières, et la caisse web n'existe pas encore.
 
-### Lot 2 — Caisse de magasin
+### Lot 2 — Caisse de magasin (réalisé le 28/12/2026)
 
 - Modes de paiement paramétrables, paiement mixte, ticket restaurant.
 - Retour partiel, promotions datées, touches directes, codes-barres de balance.
@@ -72,6 +72,22 @@ le total, et l'inventaire ramène le stock à la quantité comptée.
 
 **Terminé quand** : une vente payée en deux modes et retournée en partie donne
 un Z juste et un journal fiscal vérifié.
+
+Vérifié par `apps/backend/test/shop-register.integration.test.js`.
+
+- **Réglages** : page « Réglages de caisse » du back-office (modes de paiement,
+  promotions, touches directes, formats de balance). Les caisses les gardent
+  pour travailler hors ligne.
+- **Retour** : réservé au gérant ou au propriétaire. Chaque retour a son ticket
+  fiscal ; la somme des retours égale toujours le ticket d'origine. Par défaut,
+  l'argent est rendu dans les modes de la vente.
+- **Promotion** : appliquée à la date de la vente, même synchronisée plus tard.
+- **Balance** : étiquette EAN-13, préfixe 20 à 29, poids en grammes ou prix en
+  millimes ; le code de l'article est celui de sa fiche.
+- **Clôture du tiroir** : comptage par billet et pièce, écart, et versement
+  facultatif à la caisse centrale.
+- **Mise à jour d'une base existante** : `prisma db push`, sans perte de ligne.
+- **Reste à essayer sur matériel** : balance, imprimante et téléphone réels.
 
 ### Lot 3 — Rapports et éditions
 
