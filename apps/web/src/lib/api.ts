@@ -76,29 +76,6 @@ export type CashSession = {
     createdAt: string;
   }>;
 };
-export type Supplier = {
-  id: string;
-  name: string;
-  phone: string | null;
-  email: string | null;
-  address: string | null;
-};
-export type Purchase = {
-  id: string;
-  status: 'draft' | 'received' | 'cancelled';
-  totalAmount: number;
-  createdAt: string;
-  receivedAt: string | null;
-  supplier: { id: string; name: string };
-  items: Array<{
-    id: string;
-    productId: number;
-    productName: string;
-    quantity: number;
-    unitCost: number;
-    lineTotal: number;
-  }>;
-};
 export type SaleQuery = {
   page: number;
   pageSize: number;
@@ -470,36 +447,6 @@ export const closeCashSession = (
   apiRequest<CashSession>(`/cash-register/sessions/${encodeURIComponent(sessionId)}/close`, token, {
     method: 'POST',
     body: JSON.stringify(input),
-  });
-
-export const getSuppliers = (token: string) => apiRequest<Supplier[]>('/suppliers', token);
-
-export const createSupplier = (
-  token: string,
-  supplier: { name: string; phone?: string; email?: string; address?: string },
-) =>
-  apiRequest<Supplier>('/suppliers', token, {
-    method: 'POST',
-    body: JSON.stringify(supplier),
-  });
-
-export const getPurchases = (token: string) => apiRequest<Purchase[]>('/purchases', token);
-
-export const createPurchase = (
-  token: string,
-  purchase: {
-    supplierId: string;
-    items: Array<{ productId: number; quantity: number; unitCost: number }>;
-  },
-) =>
-  apiRequest<Purchase>('/purchases', token, {
-    method: 'POST',
-    body: JSON.stringify(purchase),
-  });
-
-export const receivePurchase = (token: string, purchaseId: string) =>
-  apiRequest<Purchase>(`/purchases/${encodeURIComponent(purchaseId)}/receive`, token, {
-    method: 'POST',
   });
 
 export const updateKitchenTicket = (

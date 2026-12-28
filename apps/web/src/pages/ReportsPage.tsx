@@ -13,6 +13,7 @@ import { useAuth, useWorkspace } from '../auth/AuthContext';
 import { useRegisters } from '../auth/RegisterContext';
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { LabelsPanel } from '../components/LabelsPanel';
+import { Column, formatAmount, percent, ReportPrintStyle, ReportTable } from '../components/ReportTable';
 import { getProducts, Product } from '../lib/api';
 import { errorMessage } from '../lib/quantity';
 import {
@@ -23,7 +24,8 @@ import {
   ReportFilters,
 } from '../lib/reports-api';
 import { getWarehouses, Warehouse } from '../lib/stock-api';
-import { downloadXlsx, SheetCell, SheetColumn } from '../lib/xlsx';
+import { dayLabel, PERIOD_PRESETS, tunisDay } from '../lib/days';
+import type { SheetCell } from '../lib/xlsx';
 
 const TABS = [
   { id: 'sales', label: 'Ventes et marges' },
@@ -45,37 +47,15 @@ const GROUPS: Record<SalesReportGroup, string> = {
 
 const UNITS = { piece: 'pièce', kg: 'kg', litre: 'L', metre: 'm' };
 
-const numberFormat = new Intl.NumberFormat('fr-FR', {
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
-const money = (millimes: number) => numberFormat.format(millimes / 1000);
+const money = (millimes: number) => formatAmount(millimes / 1000);
 const dinars = (millimes: number | null | undefined) =>
   millimes === null || millimes === undefined ? null : millimes / 1000;
-const percent = (value: number | null) =>
-  value === null ? '—' : `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
-const dayLabel = (day: string) => day.split('-').reverse().join('/');
 const dateTime = (iso: string) =>
   new Intl.DateTimeFormat('fr-FR', {
     dateStyle: 'short',
     timeStyle: 'short',
     timeZone: 'Africa/Tunis',
   }).format(new Date(iso));
-
-/** Date du jour à Tunis, décalée d'un nombre de jours. */
-const tunisDay = (offset = 0) =>
-  new Date(Date.now() + 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10);
-const monthDay = (monthOffset: number, day: number) => {
-  const [year, month] = tunisDay().split('-').map(Number);
-  return new Date(Date.UTC(year!, month! - 1 + monthOffset, day)).toISOString().slice(0, 10);
-};
-const PRESETS: Array<{ label: string; period: () => { from: string; to: string } }> = [
-  { label: 'Aujourd’hui', period: () => ({ from: tunisDay(), to: tunisDay() }) },
-  { label: 'Hier', period: () => ({ from: tunisDay(-1), to: tunisDay(-1) }) },
-  { label: '7 jours', period: () => ({ from: tunisDay(-6), to: tunisDay() }) },
-  { label: 'Ce mois', period: () => ({ from: monthDay(0, 1), to: tunisDay() }) },
-  { label: 'Mois dernier', period: () => ({ from: monthDay(-1, 1), to: monthDay(0, 0) }) },
-];
 
 type Report =
   | { tab: 'sales'; data: SalesReport }
@@ -92,7 +72,7 @@ export function ReportsPage() {
 
   const [tab, setTab] = useState<Tab>('sales');
   const [filters, setFilters] = useState<ReportFilters>({
-    ...PRESETS[0]!.period(),
+    ...PERIOD_PRESETS[0]!.period(),
     basis: 'operation',
     registerId: '',
   });
@@ -156,19 +136,7 @@ export function ReportsPage() {
 
   return (
     <BackofficeLayout>
-      {tab === 'labels' ? null : (
-        <style>{`@media print {
-          @page { size: A4 landscape; margin: 10mm; }
-          .sidebar, .topbar, .report-filters, .report-actions, .filter-tabs { display: none !important; }
-          .backoffice-shell { display: block; }
-          .main-shell, .main-content { width: auto; margin: 0; padding: 0; }
-          .panel, .metric-card { box-shadow: none; }
-          .table-scroll { overflow: visible; }
-          .report-table { white-space: normal; }
-          .report-table th, .report-table td { height: auto; padding: 5px 6px; }
-          .report-table tr { break-inside: avoid; }
-        }`}</style>
-      )}
+      {tab === 'labels' ? null : <ReportPrintStyle />}
       <div className="page-heading">
         <div>
           <p className="eyebrow">Gestion</p>
@@ -221,7 +189,7 @@ export function ReportsPage() {
             ) : (
               <>
                 <div className="report-actions">
-                  {PRESETS.map((preset) => (
+                  {PERIOD_PRESETS.map((preset) => (
                     <button key={preset.label} type="button" className="text-button" onClick={() => patch(preset.period())}>
                       {preset.label}
                     </button>
@@ -288,88 +256,6 @@ export function ReportsPage() {
         </>
       )}
     </BackofficeLayout>
-  );
-}
-
-type Column = SheetColumn & {
-  /** Affichage à l'écran ; par défaut selon le format. */
-  hidden?: boolean;
-};
-
-function display(value: SheetCell, column: Column): string {
-  if (value === null || value === undefined) return '—';
-  if (typeof value === 'string') return value;
-  if (column.format === 'money') return numberFormat.format(value);
-  if (column.format === 'percent') return percent(value);
-  return value.toLocaleString('fr-FR', { maximumFractionDigits: 3 });
-}
-
-/** Le même tableau à l'écran, à l'impression et dans Excel. */
-function ReportTable(props: {
-  title: string;
-  fileName: string;
-  columns: Column[];
-  rows: SheetCell[][];
-  totals?: SheetCell[];
-  empty: string;
-}) {
-  const { columns, rows, totals } = props;
-  const className = (column: Column) => (column.format && column.format !== 'text' ? 'number' : '');
-  const visible = columns.map((column, index) => ({ column, index })).filter(({ column }) => !column.hidden);
-  return (
-    <section className="panel">
-      <div className="panel-toolbar">
-        <h2>{props.title}</h2>
-        <div className="report-actions">
-          <button type="button" className="secondary-button" disabled={rows.length === 0} onClick={() => window.print()}>
-            Imprimer
-          </button>
-          <button
-            type="button"
-            className="primary-button"
-            disabled={rows.length === 0}
-            onClick={() => downloadXlsx(props.fileName, columns, totals ? [...rows, totals] : rows)}
-          >
-            Exporter vers Excel
-          </button>
-        </div>
-      </div>
-      {rows.length === 0 ? (
-        <p className="empty-state">{props.empty}</p>
-      ) : (
-        <div className="table-scroll">
-          <table className="report-table">
-            <thead>
-              <tr>
-                {visible.map(({ column }) => (
-                  <th key={column.header} className={className(column)}>{column.header}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>
-                  {visible.map(({ column, index }) => (
-                    <td key={column.header} className={className(column)}>{display(row[index], column)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-            {totals ? (
-              <tfoot>
-                <tr>
-                  {visible.map(({ column, index }) => (
-                    <td key={column.header} className={className(column)}>
-                      {totals[index] === null || totals[index] === undefined ? '' : display(totals[index], column)}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
-            ) : null}
-          </table>
-        </div>
-      )}
-    </section>
   );
 }
 

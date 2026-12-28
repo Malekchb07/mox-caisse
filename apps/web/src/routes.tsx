@@ -11,6 +11,7 @@ import { KitchenPage } from './pages/KitchenPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosPage } from './pages/PosPage';
 import { OperationsPage } from './pages/OperationsPage';
+import { PurchasesPage } from './pages/PurchasesPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SalesPage } from './pages/SalesPage';
@@ -114,6 +115,14 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <OperationsPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/purchases',
+    element: (
+      <RequireAuth>
+        <PurchasesPage />
       </RequireAuth>
     ),
   },

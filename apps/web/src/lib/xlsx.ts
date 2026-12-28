@@ -73,15 +73,19 @@ export function buildXlsx(name: string, columns: SheetColumn[], rows: SheetCell[
 }
 
 export function downloadXlsx(fileName: string, columns: SheetColumn[], rows: SheetCell[][]): void {
-  const data = buildXlsx(fileName, columns, rows);
-  const url = URL.createObjectURL(
-    new Blob([data as BlobPart], {
+  downloadBlob(
+    `${fileName}.xlsx`,
+    new Blob([buildXlsx(fileName, columns, rows) as BlobPart], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     }),
   );
+}
+
+export function downloadBlob(fileName: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${fileName}.xlsx`;
+  link.download = fileName;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
