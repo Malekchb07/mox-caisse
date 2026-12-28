@@ -113,6 +113,11 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
               <span>◉</span> Exploitation
             </NavLink>
           ) : null}
+          {workspace.user.roles.includes('owner') ? (
+            <NavLink to="/connections" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>⊕</span> Connexions
+            </NavLink>
+          ) : null}
           {workspace.modules.includes('pos.floor') ? (
             <NavLink to="/pos" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span>▣</span> Caisse

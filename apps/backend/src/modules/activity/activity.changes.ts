@@ -1,6 +1,6 @@
 import type { ActivityChange } from '@caisse/types';
 
-const SECRET = /password|secret|token|key$|hash|nationalId|authorization|smsUrl/i;
+const SECRET = /password|secret|token|key$|hash|nationalId|authorization|smsUrl|targetUrl/i;
 const TECHNICAL = new Set(['id', 'companyId', 'createdAt', 'updatedAt']);
 const MAX_TEXT = 300;
 

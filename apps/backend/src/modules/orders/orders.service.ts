@@ -6,7 +6,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomBytes } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import { createHash, randomBytes } from 'node:crypto';
 
 import {
   DeliveryRunView,
@@ -68,7 +69,17 @@ type Placement = {
   acceptedTerms?: string;
   userId?: string;
   expectedTotal?: number;
+  external?: { id: string; tool: string };
 };
+/** Outil relié : il n'agit que dans l'établissement de sa clé. */
+export type ExternalTool = { companyId: string; branchId: string; name: string };
+export type ExternalOrder = Omit<Content, 'id'> & { externalId: string; expectedTotal?: number };
+
+/** Même numéro d'outil, même commande : un envoi répété ne la crée pas deux fois. */
+function externalOrderId(companyId: string, externalId: string): string {
+  const hash = createHash('sha256').update(`external:${companyId}:${externalId}`).digest('hex');
+  return hash.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
 
 @Injectable()
 export class OrdersService {
@@ -156,19 +167,54 @@ export class OrdersService {
   /** Le client renonce tant que la marchandise n'est pas prête. */
   async cancelOnline(slug: string, token: string): Promise<ShopOrderView> {
     const { id, companyId } = await this.byToken(this.prisma, slug, token);
+    await this.withdraw(companyId, id, 'Annulée par le client');
+    return this.track(slug, token);
+  }
+
+  private async withdraw(companyId: string, id: string, reason: string, branchId?: string) {
     await this.prisma.$transaction(async (tx) => {
       const order = await lockOrder(tx, companyId, id);
+      if (branchId && order.branchId !== branchId) throw new NotFoundException('Commande introuvable.');
       if (order.status === 'cancelled') return;
       if (order.status !== 'new' && order.status !== 'confirmed') {
         throw new ConflictException('La commande est déjà prête : appelez le magasin pour l’annuler.');
       }
       await tx.customerOrder.update({
         where: { id },
-        data: { status: 'cancelled', cancelReason: 'Annulée par le client' },
+        data: { status: 'cancelled', cancelReason: reason },
       });
-      await addEvent(tx, id, 'Annulée par le client');
+      await addEvent(tx, id, reason);
     });
-    return this.track(slug, token);
+  }
+
+  // ----- Outils reliés -----
+
+  /** Le magasin accepte ou refuse la commande d'un outil comme celle de sa boutique. */
+  async placeExternal(
+    tool: ExternalTool,
+    input: ExternalOrder,
+  ): Promise<{ order: OrderView; created: boolean }> {
+    const { externalId, expectedTotal, ...content } = input;
+    const id = externalOrderId(tool.companyId, externalId);
+    const created = await this.prisma.$transaction(async (tx) => {
+      await lockOrders(tx, tool.companyId);
+      const known = await tx.customerOrder.count({ where: { id } });
+      await this.place(tx, { ...content, id }, {
+        companyId: tool.companyId,
+        branchId: tool.branchId,
+        channel: 'external',
+        expectedTotal,
+        external: { id: externalId, tool: tool.name },
+      });
+      return known === 0;
+    });
+    return { order: await this.find({ ...tool, id: '', roles: [] }, id), created };
+  }
+
+  async cancelExternal(tool: ExternalTool, externalId: string): Promise<OrderView> {
+    const id = externalOrderId(tool.companyId, externalId);
+    await this.withdraw(tool.companyId, id, `Annulée par « ${tool.name} »`, tool.branchId);
+    return this.find({ ...tool, id: '', roles: [] }, id);
   }
 
   // ----- Équipe -----
@@ -204,6 +250,21 @@ export class OrdersService {
     });
     const slug = await this.slugOf(user.companyId);
     return orders.map((order) => toOrderView(order, slug));
+  }
+
+  /** Commandes de l'établissement répondant à un filtre, pour les outils reliés. */
+  async search(
+    { companyId, branchId }: Pick<Viewer, 'companyId' | 'branchId'>,
+    where: Prisma.CustomerOrderWhereInput,
+    window: { skip?: number; take: number },
+  ): Promise<OrderView[]> {
+    const orders = await this.prisma.customerOrder.findMany({
+      where: { ...where, companyId, branchId },
+      include: orderInclude,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...window,
+    });
+    return orders.map((order) => toOrderView(order, null));
   }
 
   async summary(user: Viewer): Promise<Record<'new' | 'confirmed' | 'ready' | 'shipped', number>> {
@@ -607,6 +668,8 @@ export class OrdersService {
   ): Promise<OrderRecord> {
     const { companyId, branchId } = to;
     const online = to.channel === 'online';
+    // Commande venue de l'extérieur : rien n'est promis sans stock, et le magasin l'accepte.
+    const incoming = online || to.channel === 'external';
     await lockOrders(tx, companyId);
     const existing = await tx.customerOrder.findUnique({
       where: { id: input.id },
@@ -630,7 +693,7 @@ export class OrdersService {
       throw new ConflictException('Un article n’est plus proposé : rechargez la page.');
     }
     const prices = await this.promotions.pricesAt(tx, companyId, products, new Date());
-    if (online) {
+    if (incoming) {
       const available = await this.available(tx, branchId, products);
       for (const product of products) {
         const left = available.get(product.id);
@@ -680,7 +743,7 @@ export class OrdersService {
       const known = await tx.client.findFirst({ where: { id: to.customerId, companyId } });
       if (!known) throw new NotFoundException('Client introuvable dans cette entreprise.');
     }
-    const customerId = online
+    const customerId = incoming
       ? null
       : (to.customerId ?? (await this.customerFor(tx, { companyId, ...contact })));
     await tx.customerOrder.create({
@@ -690,8 +753,9 @@ export class OrdersService {
         branchId,
         number: (last._max.number ?? 0) + 1,
         token: randomBytes(16).toString('hex'),
-        status: online ? 'new' : 'confirmed',
+        status: incoming ? 'new' : 'confirmed',
         channel: to.channel,
+        externalId: to.external?.id,
         method: input.method,
         ...contact,
         customerId,
@@ -704,7 +768,8 @@ export class OrdersService {
         items: { create: items },
       },
     });
-    await addEvent(tx, input.id, online ? 'Commandée en ligne' : 'Saisie', to.userId);
+    const origin = to.external ? `Reçue de « ${to.external.tool} »` : online ? 'Commandée en ligne' : 'Saisie';
+    await addEvent(tx, input.id, origin, to.userId);
     return tx.customerOrder.findUniqueOrThrow({ where: { id: input.id }, include: orderInclude });
   }
 
@@ -743,7 +808,7 @@ export class OrdersService {
   }
 
   /** Quantité encore libre en rayon des articles suivis : les commandes à préparer sont déduites. */
-  private async available(
+  async available(
     client: Client,
     branchId: string,
     products: Array<{ id: number; stock: number | null }>,

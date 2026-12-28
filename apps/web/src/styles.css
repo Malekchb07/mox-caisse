@@ -1575,3 +1575,50 @@ div[aria-busy] > .panel {
 a.primary-button { display: inline-flex; align-items: center; justify-content: center; color: #fff; text-align: center; }
 .shop-shell .modal-actions { flex-wrap: wrap; }
 @media print { .shop-shell .no-print { display: none; } }
+
+.scope-list {
+  border: 0;
+  margin: 1rem 0;
+  padding: 0;
+}
+
+.scope-list legend {
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+  padding: 0;
+}
+
+.secret-once input {
+  font-family: ui-monospace, Consolas, monospace;
+  margin: 0.6rem 0;
+  width: 100%;
+}
+
+.assistant-turn {
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+
+.exploitation .panel .assistant-turn p {
+  max-width: 70ch;
+  white-space: pre-wrap;
+}
+
+.exploitation .scope-list legend {
+  color: inherit;
+  font-size: 0.9rem;
+}
+
+.exploitation .preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.8rem 0;
+}
+
+.exploitation textarea {
+  border: 1px solid #dfe3ea;
+  border-radius: 8px;
+  font: inherit;
+  padding: 0.6rem 0.75rem;
+}

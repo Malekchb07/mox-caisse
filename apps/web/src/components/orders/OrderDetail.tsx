@@ -54,7 +54,7 @@ export function OrderDetail(props: Shared & { order: OrderView; onChange: (order
       <div className="panel-toolbar">
         <div>
           <h2>{order.reference} · {ORDER_STATUS_LABELS[order.status]}</h2>
-          <p className="muted">{ORDER_CHANNEL_LABELS[order.channel]}, {momentOf(order.createdAt)}. {ORDER_METHOD_LABELS[order.method]}{order.zone ? ` : ${order.zone}, ${order.delay}` : ''}.</p>
+          <p className="muted">{ORDER_CHANNEL_LABELS[order.channel]}{order.externalId ? ` (n° ${order.externalId})` : ''}, {momentOf(order.createdAt)}. {ORDER_METHOD_LABELS[order.method]}{order.zone ? ` : ${order.zone}, ${order.delay}` : ''}.</p>
         </div>
         <button type="button" className="secondary-button" onClick={props.onClose}>Fermer</button>
       </div>

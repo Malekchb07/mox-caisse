@@ -159,6 +159,7 @@ Le sélecteur de photos utilise `expo-image-picker`. Après son ajout, reconstru
 
 ## Documentation complémentaire
 
+- [Connexions : clés d’accès, API, marketplace et Claude](docs/connexions-api.md)
 - [Architecture proposée](docs/architecture.md) : principes, objectifs offline-first, modèle multi-entreprise et évolutions envisagées.
 - [Types d’espace de travail](packages/types/src/workspace.ts) : types de commerce, rôles, modules et règles d’accès à l’interface.
 - [Guide d’intégration mobile](apps/mobile/README-INTEGRATION.md) : informations d’intégration et limites de certaines fonctionnalités.

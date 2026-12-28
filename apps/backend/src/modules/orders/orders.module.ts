@@ -11,5 +11,6 @@ import { StoreSetupService } from './store-setup.service';
   imports: [PrismaModule, SalesModule, MessagingModule],
   controllers: [OrdersController, ShopController],
   providers: [OrdersService, StoreSetupService],
+  exports: [OrdersService],
 })
 export class OrdersModule {}
