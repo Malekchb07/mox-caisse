@@ -659,7 +659,9 @@ model Purchase {
   updatedAt         DateTime             @updatedAt
   receivedAt        DateTime?
 
-  @@unique([companyId, type, number])
+  /// Pas de contrainte unique : sur une base existante, `prisma db push` la refuserait.
+  /// Les numéros sont attribués sous le verrou `purchasing:<companyId>`.
+  @@index([companyId, type, number])
   @@index([companyId, branchId, status, createdAt])
   @@index([supplierId, createdAt])
 }
