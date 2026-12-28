@@ -197,7 +197,7 @@ export class CashRegisterService {
     outlay: {
       source: 'safe' | 'drawer';
       registerId: string | null;
-      kind: 'supplier_payment' | 'expense';
+      kind: 'supplier_payment' | 'expense' | 'customer_payment';
       amount: number;
       reason: string;
     },

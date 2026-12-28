@@ -13,6 +13,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { ProductsModule } from './modules/products/products.module';
 import { ProcurementModule } from './modules/procurement/procurement.module';
+import { SellingModule } from './modules/selling/selling.module';
 import { CashRegisterModule } from './modules/cash-register/cash-register.module';
 import { PosModule } from './modules/pos/pos.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
@@ -40,6 +41,7 @@ import { UsersModule } from './modules/users/users.module';
     HospitalityModule,
     CashRegisterModule,
     ProcurementModule,
+    SellingModule,
     BranchesModule,
     SalesModule,
     PaymentsModule,

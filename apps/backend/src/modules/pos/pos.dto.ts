@@ -45,7 +45,7 @@ export class CreatePaymentModeDto {
   name!: string;
 
   // Les espèces existent déjà et sont uniques : un second mode fausserait le tiroir.
-  @IsIn(['card', 'mobile', 'voucher', 'cheque', 'other'])
+  @IsIn(['card', 'mobile', 'voucher', 'cheque', 'other', 'account'])
   kind!: Exclude<PaymentKind, 'cash'>;
 }
 

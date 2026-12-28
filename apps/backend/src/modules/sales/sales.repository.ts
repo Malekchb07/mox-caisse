@@ -21,6 +21,8 @@ import { PaymentInput, PaymentModesService, toPaymentPart } from '../pos/payment
 import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertQuantityFitsUnit, roundQuantity } from '../stock/quantity';
+import { lockSelling } from '../selling/selling.common';
+import { assertRefundable, creditInvoicedTicket, recordOnAccount } from '../selling/ticket-documents';
 import { StockService } from '../stock/stock.service';
 import { isFullyReturned, netLineTotals, returnedQuantities, saleInclude, SaleRecord, toSaleEvent } from './sale-event';
 
@@ -299,6 +301,19 @@ export class SalesRepository {
           { saleId: created.id, ticketNumber: fiscalTicket.ticketNumber },
         );
       }
+      await recordOnAccount(
+        tx,
+        'account_sale',
+        {
+          ...input,
+          saleId: created.id,
+          customerId: created.customerId,
+          ticketNumber: fiscalTicket.ticketNumber,
+          at: operationAt,
+          userId: actorUserId,
+        },
+        payment.parts,
+      );
       const payments = await this.paymentModes.record(tx, created, payment.parts, cashSessionId);
       const event = toSaleEvent({ ...created, payments }, [fiscalTicket]);
       await tx.syncOutbox.create({
@@ -460,6 +475,8 @@ export class SalesRepository {
     registerId: string,
   ): Promise<SaleEvent> {
     return this.prisma.$transaction(async (tx) => {
+      // Le retour peut faire naître un avoir : même verrou, et même ordre, que la facturation.
+      await lockSelling(tx, companyId);
       // Deux retours simultanés de la même vente passent l'un après l'autre.
       await tx.$queryRaw`SELECT "id" FROM "Sale" WHERE "id" = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
       const existing = await tx.sale.findFirst({
@@ -494,6 +511,7 @@ export class SalesRepository {
             amount,
           )
         : this.defaultRefundParts(existing, totals.totalTtcMillimes);
+      await assertRefundable(tx, existing, parts);
       const cashAmount = parts
         .filter((part) => part.kind === 'cash')
         .reduce((sum, part) => sum + part.amount, 0);
@@ -547,7 +565,7 @@ export class SalesRepository {
           data: { status: 'refunded' },
         });
       }
-      await this.fiscal.recordRefund(
+      const refundTicket = await this.fiscal.recordRefund(
         tx,
         { ...existing, payments: parts },
         refund,
@@ -555,6 +573,22 @@ export class SalesRepository {
         actorUserId,
         registerId,
       );
+      await recordOnAccount(
+        tx,
+        'account_refund',
+        {
+          saleId: existing.id,
+          refundId: refund.id,
+          companyId,
+          branchId,
+          customerId: existing.customerId,
+          ticketNumber: refundTicket.ticketNumber,
+          at: refund.createdAt,
+          userId: actorUserId,
+        },
+        parts,
+      );
+      await creditInvoicedTicket(tx, companyId, refund.id, actorUserId);
       const updated = await tx.sale.findUniqueOrThrow({
         where: { id: existing.id },
         include: saleInclude,
@@ -628,7 +662,10 @@ export class SalesRepository {
         refunded.set(part.code, (refunded.get(part.code) ?? 0) + toMillimes(part.amount));
       }
     }
-    const paid = sale.payments.map(toPaymentPart);
+    // Ce qui est au compte du client s'efface avant de rendre de l'argent.
+    const paid = sale.payments
+      .map(toPaymentPart)
+      .sort((left, right) => Number(right.kind === 'account') - Number(left.kind === 'account'));
     let left = amountMillimes;
     const parts = paid.flatMap(({ reference: _reference, ...part }) => {
       const available = Math.max(0, toMillimes(part.amount) - (refunded.get(part.code) ?? 0));

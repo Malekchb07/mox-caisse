@@ -151,10 +151,19 @@ export class PaymentModesService {
   /** Enregistre les paiements d'une vente et les place dans la file de synchronisation. */
   async record(
     tx: Prisma.TransactionClient,
-    sale: { id: string; companyId: string; branchId: string; createdAt: Date },
+    sale: {
+      id: string;
+      companyId: string;
+      branchId: string;
+      createdAt: Date;
+      customerId: number | null;
+    },
     parts: PaymentPart[],
     cashSessionId: string | null,
   ): Promise<Payment[]> {
+    if (sale.customerId === null && parts.some((part) => part.kind === 'account')) {
+      throw new BadRequestException('Choisissez un client enregistré pour vendre à crédit.');
+    }
     const payments: Payment[] = [];
     for (const [position, part] of parts.entries()) {
       const payment = await tx.payment.create({

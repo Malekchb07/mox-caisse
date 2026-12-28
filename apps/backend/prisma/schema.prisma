@@ -170,6 +170,9 @@ model Company {
   supplierPayments   SupplierPayment[]
   tejDeposits        TejDeposit[]
   expenses           Expense[]
+  salesDocuments     SalesDocument[]
+  customerPayments   CustomerPayment[]
+  customerPrices     CustomerPrice[]
 }
 
 model Product {
@@ -206,21 +209,36 @@ model Product {
   purchaseItems         PurchaseItem[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
+  salesDocumentItems    SalesDocumentItem[]
+  customerPrices        CustomerPrice[]
 
   @@unique([companyId, barcode])
   @@index([companyId, category])
 }
 
 model Client {
-  id        Int      @id @default(autoincrement())
-  companyId String
-  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  phone     String?
-  email     String?
-  sales     Sale[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                Int               @id @default(autoincrement())
+  companyId         String
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name              String
+  phone             String?
+  email             String?
+  sales             Sale[]
+  address           String?
+  taxId             String?
+  paymentTermDays   Int?
+  /// Dette maximale acceptée (null : pas de plafond).
+  creditLimit       Float?
+  /// Attestation de vente en suspension de TVA et son dernier jour de validité.
+  vatExemptionRef   String?
+  vatExemptionUntil String?
+  note              String?
+  isActive          Boolean           @default(true)
+  documents         SalesDocument[]
+  payments          CustomerPayment[]
+  prices            CustomerPrice[]
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
 
   @@unique([companyId, phone])
   @@index([companyId, name])
@@ -256,6 +274,8 @@ model Branch {
   warehouses         Warehouse[]
   quickKeys          QuickKey[]
   safeMovements      SafeMovement[]
+  salesDocuments     SalesDocument[]
+  customerPayments   CustomerPayment[]
 }
 
 /// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
@@ -362,6 +382,8 @@ enum PaymentMethod {
   voucher
   cheque
   other
+  /// Mis au compte du client : aucun argent reçu.
+  account
   /// Vente réglée en plusieurs modes (jamais utilisé sur un paiement).
   mixed
 }
@@ -1091,6 +1113,7 @@ model ProductFamily {
   promotionTargets PromotionTarget[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
+  customerPrices   CustomerPrice[]
 
   @@unique([companyId, name])
 }
@@ -1098,21 +1121,22 @@ model ProductFamily {
 /// Dépôt de stock. Le dépôt de vente d'un établissement porte l'identifiant de
 /// cet établissement ; les autres sont des réserves.
 model Warehouse {
-  id           String          @id @default(uuid())
-  companyId    String
-  company      Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  branchId     String
-  branch       Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  name         String
-  isActive     Boolean         @default(true)
-  levels       StockLevel[]
-  movements    StockMovement[]
-  documentsOut StockDocument[] @relation("StockDocumentWarehouse")
-  documentsIn  StockDocument[] @relation("StockDocumentTarget")
-  counts       StockCount[]
-  purchases    Purchase[]
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  id             String          @id @default(uuid())
+  companyId      String
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId       String
+  branch         Branch          @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name           String
+  isActive       Boolean         @default(true)
+  levels         StockLevel[]
+  movements      StockMovement[]
+  documentsOut   StockDocument[] @relation("StockDocumentWarehouse")
+  documentsIn    StockDocument[] @relation("StockDocumentTarget")
+  counts         StockCount[]
+  purchases      Purchase[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  salesDocuments SalesDocument[]
 
   @@unique([branchId, name])
   @@index([companyId])
@@ -1322,6 +1346,7 @@ enum SafeMovementType {
   withdrawal
   supplier_payment
   expense
+  customer_payment
 }
 
 /// Caisse centrale (coffre) d'un établissement : registre en ajout seul, solde = somme.
@@ -1341,4 +1366,175 @@ model SafeMovement {
   createdAt    DateTime         @default(now())
 
   @@index([branchId, createdAt])
+}
+
+enum SalesDocumentType {
+  quote
+  order
+  delivery
+  return
+  invoice
+  credit_note
+  account_sale
+  account_refund
+}
+
+enum SalesDocumentStatus {
+  draft
+  validated
+  cancelled
+}
+
+model SalesDocument {
+  id                String               @id @default(uuid())
+  companyId         String
+  company           Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId          String
+  branch            Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customerId        Int
+  customer          Client               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  type              SalesDocumentType
+  status            SalesDocumentStatus  @default(validated)
+  /// Numéro continu par entreprise et par type ; null pour une vente en compte, qui porte celui du ticket.
+  number            Int?
+  /// Ticket de caisse d'origine : vente et, pour un avoir, retour.
+  saleId            String?
+  refundId          String?
+  ticketNumber      String?
+  documentDay       String
+  dueDay            String?
+  customerReference String?
+  note              String?
+  warehouseId       String?
+  warehouse         Warehouse?           @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  /// Vendeur, client et mention de TVA, figés à la date de la pièce.
+  parties           Json
+  /// Hors taxes, remises déduites.
+  totalAmount       Float
+  totalVat          Float                @default(0)
+  stampDuty         Float                @default(0)
+  /// Part déjà réglée ou rendue en caisse : elle n'entre pas dans le compte du client.
+  paidOnTicket      Float                @default(0)
+  createdById       String
+  createdByName     String
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  cancelledAt       DateTime?
+  cancelledByName   String?
+  items             SalesDocumentItem[]
+  settlements       CustomerSettlement[] @relation("SettledSalesDocument")
+  creditUses        CustomerSettlement[] @relation("SettlingSalesCredit")
+
+  @@unique([companyId, type, number])
+  @@index([companyId, type, documentDay])
+  @@index([customerId, documentDay])
+  @@index([saleId])
+}
+
+model SalesDocumentItem {
+  id           String              @id @default(uuid())
+  documentId   String
+  document     SalesDocument       @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// null : ligne libre (service, transport, remise…) ou article supprimé.
+  productId    Int?
+  product      Product?            @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName  String
+  unit         ProductUnit?
+  position     Int                 @default(0)
+  quantity     Float
+  /// Hors taxes, avant remise.
+  unitPrice    Float
+  discountRate Float               @default(0)
+  vatRate      Float
+  lineTotal    Float
+  vatAmount    Float               @default(0)
+  /// Coût moyen hors taxes au moment de la pièce.
+  unitCost     Float?
+  movesStock   Boolean             @default(false)
+  sourceItemId String?
+  sourceItem   SalesDocumentItem?  @relation("SalesItemSource", fields: [sourceItemId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  derivedItems SalesDocumentItem[] @relation("SalesItemSource")
+
+  @@index([documentId])
+  @@index([sourceItemId])
+  @@index([productId])
+}
+
+model CustomerPayment {
+  id                   String                @id @default(uuid())
+  companyId            String
+  company              Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId             String
+  branch               Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  customerId           Int
+  customer             Client                @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  type                 SupplierPaymentType   @default(payment)
+  number               Int
+  paymentDay           String
+  method               SupplierPaymentMethod
+  registerId           String?
+  /// Montant réellement reçu ; la dette baisse de amount + withheld.
+  amount               Float
+  /// Retenue à la source gardée par le client, et numéro de son certificat.
+  withheld             Float                 @default(0)
+  withholdingReference String?
+  bankReference        String?
+  bankName             String?
+  /// Échéance d'un chèque ou d'une traite, puis jour où la banque l'a encaissé.
+  dueDay               String?
+  clearedDay           String?
+  note                 String?
+  createdById          String
+  createdByName        String
+  createdAt            DateTime              @default(now())
+  cancelledAt          DateTime?
+  cancelledByName      String?
+  settlements          CustomerSettlement[]
+
+  @@unique([companyId, type, number])
+  @@index([customerId, paymentDay])
+}
+
+model CustomerSettlement {
+  id           String           @id @default(uuid())
+  documentId   String
+  document     SalesDocument    @relation("SettledSalesDocument", fields: [documentId], references: [id], onDelete: Cascade)
+  paymentId    String?
+  payment      CustomerPayment? @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  creditNoteId String?
+  creditNote   SalesDocument?   @relation("SettlingSalesCredit", fields: [creditNoteId], references: [id], onDelete: Cascade)
+  amount       Float
+  createdById  String
+  createdAt    DateTime         @default(now())
+  cancelledAt  DateTime?
+
+  @@index([documentId])
+  @@index([paymentId])
+  @@index([creditNoteId])
+}
+
+enum CustomerPriceKind {
+  price
+  discount
+}
+
+/// Prix convenu avec un client : un article, une famille, ou tout le catalogue.
+model CustomerPrice {
+  id         String            @id @default(uuid())
+  companyId  String
+  company    Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customerId Int
+  customer   Client            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  productId  Int?
+  product    Product?          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  familyId   String?
+  family     ProductFamily?    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  kind       CustomerPriceKind
+  /// Prix hors taxes, ou remise en pourcentage.
+  value      Float
+  startDay   String?
+  endDay     String?
+  createdAt  DateTime          @default(now())
+
+  @@index([customerId])
 }

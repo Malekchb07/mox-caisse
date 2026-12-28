@@ -1,7 +1,7 @@
 import type { ProductUnit } from './index';
 
 /** Nature d'un mode de paiement ; seules les espèces passent par le tiroir et rendent la monnaie. */
-export const PAYMENT_KINDS = ['cash', 'card', 'mobile', 'voucher', 'cheque', 'other'] as const;
+export const PAYMENT_KINDS = ['cash', 'card', 'mobile', 'voucher', 'cheque', 'other', 'account'] as const;
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];
 
 export const PAYMENT_KIND_LABELS: Record<PaymentKind | 'mixed', string> = {
@@ -11,6 +11,7 @@ export const PAYMENT_KIND_LABELS: Record<PaymentKind | 'mixed', string> = {
   voucher: 'Ticket restaurant',
   cheque: 'Chèque',
   other: 'Autre',
+  account: 'Crédit client',
   mixed: 'Plusieurs modes',
 };
 
@@ -170,7 +171,8 @@ export type SafeMovementType =
   | 'bank_deposit'
   | 'withdrawal'
   | 'supplier_payment'
-  | 'expense';
+  | 'expense'
+  | 'customer_payment';
 export const SAFE_MOVEMENT_LABELS: Record<SafeMovementType, string> = {
   drawer_deposit: 'Versement d’une caisse',
   drawer_supply: 'Approvisionnement d’une caisse',
@@ -179,6 +181,7 @@ export const SAFE_MOVEMENT_LABELS: Record<SafeMovementType, string> = {
   withdrawal: 'Sortie',
   supplier_payment: 'Règlement fournisseur',
   expense: 'Dépense',
+  customer_payment: 'Règlement client',
 };
 
 /**
