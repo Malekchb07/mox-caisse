@@ -118,6 +118,17 @@ export function computeFiscalTotals(
       line.discountMillimes = share;
       line.netTtcMillimes = line.grossTtcMillimes - share;
     });
+    // Remise proche du total : les millimes arrondis peuvent dépasser la dernière ligne.
+    const last = lines[lines.length - 1]!;
+    for (const line of lines) {
+      if (last.netTtcMillimes >= 0) break;
+      const moved = Math.min(-last.netTtcMillimes, line.netTtcMillimes);
+      if (moved <= 0) continue;
+      line.discountMillimes += moved;
+      line.netTtcMillimes -= moved;
+      last.discountMillimes -= moved;
+      last.netTtcMillimes += moved;
+    }
   }
 
   const byRate = new Map<number, number>();

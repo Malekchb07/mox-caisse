@@ -16,6 +16,7 @@ import { ProcurementModule } from './modules/procurement/procurement.module';
 import { CashRegisterModule } from './modules/cash-register/cash-register.module';
 import { PosModule } from './modules/pos/pos.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { StockModule } from './modules/stock/stock.module';
@@ -43,6 +44,7 @@ import { UsersModule } from './modules/users/users.module';
     SalesModule,
     PaymentsModule,
     SynchronizationModule,
+    ReportsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
