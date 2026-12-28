@@ -9,6 +9,7 @@ import {
 import type { CashRegister, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { retryStartup } from '../prisma/retry-startup';
 
 type Tx = Prisma.TransactionClient;
 type Client = Tx | PrismaService;
@@ -28,7 +29,11 @@ export class CashRegistersService implements OnModuleInit {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): Promise<void> {
+    return retryStartup(() => this.catchUp());
+  }
+
+  private async catchUp(): Promise<void> {
     // Une seule instruction : sûre si plusieurs instances démarrent ou si un
     // établissement est créé ou supprimé au même moment.
     const created = await this.prisma.$executeRaw`

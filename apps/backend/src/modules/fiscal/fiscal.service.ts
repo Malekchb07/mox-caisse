@@ -14,6 +14,7 @@ import { FiscalTicketRef, PaymentKind, PaymentPart } from '@caisse/types';
 
 import { assertQuantityFitsUnit } from '../stock/quantity';
 import { PrismaService } from '../prisma/prisma.service';
+import { retryStartup } from '../prisma/retry-startup';
 import { CashRegistersService } from './cash-registers.service';
 import { FiscalTransmissionService } from './fiscal-transmission.service';
 import { PromotionsService } from '../pos/promotions.service';
@@ -124,7 +125,11 @@ export class FiscalService implements OnModuleInit {
     return register;
   }
 
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): Promise<void> {
+    return retryStartup(() => this.catchUp());
+  }
+
+  private async catchUp(): Promise<void> {
     // Verrou consultatif : plusieurs instances peuvent démarrer simultanément.
     await this.prisma.$transaction(async (tx) => {
       await tx.$queryRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext('caisse_fiscal_immutability'))::text AS locked`);

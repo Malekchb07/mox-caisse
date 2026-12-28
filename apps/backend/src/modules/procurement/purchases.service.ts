@@ -23,6 +23,7 @@ import { fromMillimes, toMillimes } from '../fiscal/fiscal.math';
 import { userDisplayName } from '../inventory/user-name';
 import { WarehousesService } from '../inventory/warehouses.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { retryStartup } from '../prisma/retry-startup';
 import { assertDay, assertPeriod } from '../reports/report-period';
 import { assertQuantityFitsUnit, roundQuantity } from '../stock/quantity';
 import { StockService } from '../stock/stock.service';
@@ -126,7 +127,11 @@ export class PurchasesService implements OnModuleInit {
   ) {}
 
   /** Reprend les achats d'avant les pièces numérotées ; sans effet quand tout est à jour. */
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): Promise<void> {
+    return retryStartup(() => this.catchUp());
+  }
+
+  private async catchUp(): Promise<void> {
     await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('caisse_purchase_backfill'))::text AS locked`;
