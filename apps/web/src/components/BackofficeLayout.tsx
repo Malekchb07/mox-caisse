@@ -14,9 +14,9 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
     <div className="backoffice-shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">C</span>
+          <span className="brand-mark">M</span>
           <span>
-            Caisse<span className="brand-light">Pro</span>
+            Mox<span className="brand-light">Caisse</span>
           </span>
         </div>
         <div className="tenant-card">
@@ -138,7 +138,7 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
       <div className="main-shell">
         <header className="topbar">
           <div className="mobile-brand">
-            <span className="brand-mark">C</span> CaissePro
+            <span className="brand-mark">M</span> MoxCaisse
           </div>
           <span className="topbar-context">{BUSINESS_TYPE_LABELS[workspace.businessType]}</span>
           <span className="topbar-status">

@@ -7,7 +7,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>Caisse POS SaaS</string>
+    <string>MoxCaisse</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -45,7 +45,7 @@
       <true/>
     </dict>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>Autorisez Caisse POS à accéder aux photos pour les associer à vos produits.</string>
+    <string>Autorisez MoxCaisse à accéder aux photos pour les associer à vos produits.</string>
     <key>UILaunchStoryboardName</key>
     <string>SplashScreen</string>
     <key>UIRequiredDeviceCapabilities</key>

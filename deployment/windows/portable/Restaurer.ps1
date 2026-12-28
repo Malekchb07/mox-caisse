@@ -49,7 +49,7 @@ try {
   try {
     & (Join-Path $PgBin 'pg_restore.exe') -h localhost -p $PgPort -U caisse --no-owner --exit-on-error -d $new $Fichier
     if ($LASTEXITCODE -ne 0) { throw 'La sauvegarde est illisible. Rien n''a été modifié.' }
-    $companies = Invoke-Sql $new 'SELECT count(*) FROM "Company"' 'Ce fichier n''est pas une sauvegarde de Caisse POS. Rien n''a été modifié.'
+    $companies = Invoke-Sql $new 'SELECT count(*) FROM "Company"' 'Ce fichier n''est pas une sauvegarde de MoxCaisse. Rien n''a été modifié.'
     if ([int]$companies -lt 1) { throw 'Cette sauvegarde est vide. Rien n''a été modifié.' }
     Update-Tables $new
 
@@ -82,7 +82,7 @@ try {
   Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
 }
 if ($stopped) {
-  try { Write-Step 'Démarrage de Caisse POS'; Start-Caisse -OpenBrowser:(!$NoBrowser) } catch { Write-Host $_ -ForegroundColor Red; $failed = $true }
+  try { Write-Step 'Démarrage de MoxCaisse'; Start-Caisse -OpenBrowser:(!$NoBrowser) } catch { Write-Host $_ -ForegroundColor Red; $failed = $true }
 }
 if (!$Quiet) { Read-Host 'Appuyez sur Entrée pour fermer' }
 if ($failed) { exit 1 }

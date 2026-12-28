@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Caisse POS SaaS",
+    "name": "MoxCaisse",
     "slug": "caisse-pos-saas",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -9,7 +9,7 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Autorisez Caisse POS à accéder aux photos pour les associer à vos produits."
+          "photosPermission": "Autorisez MoxCaisse à accéder aux photos pour les associer à vos produits."
         }
       ],
       [
@@ -17,7 +17,7 @@
         {
           "isBackgroundEnabled": false,
           "neverForLocation": true,
-          "bluetoothAlwaysPermission": "Autorisez Caisse POS à utiliser le Bluetooth pour imprimer les tickets de caisse."
+          "bluetoothAlwaysPermission": "Autorisez MoxCaisse à utiliser le Bluetooth pour imprimer les tickets de caisse."
         }
       ],
       "expo-secure-store"

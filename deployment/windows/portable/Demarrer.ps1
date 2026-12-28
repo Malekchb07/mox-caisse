@@ -1,6 +1,6 @@
 . (Join-Path $PSScriptRoot 'common.ps1')
 try {
-  Write-Host 'Démarrage de Caisse POS…' -ForegroundColor Cyan
+  Write-Host 'Démarrage de MoxCaisse…' -ForegroundColor Cyan
   Start-Caisse -OpenBrowser
 } catch {
   Write-Host $_ -ForegroundColor Red

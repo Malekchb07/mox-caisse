@@ -45,7 +45,7 @@ async function bootstrap(): Promise<void> {
   );
 
   const config = new DocumentBuilder()
-    .setTitle('Caisse POS SaaS API')
+    .setTitle('MoxCaisse API')
     .setDescription('API backend du système POS SaaS multi-tenant pour le marché tunisien.')
     .setVersion('0.1.0')
     .addBearerAuth()

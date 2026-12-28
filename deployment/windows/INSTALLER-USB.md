@@ -1,20 +1,20 @@
 # Installation locale Windows
 
-## Installateur hors ligne (recommandé) : `CaissePOS-Setup.exe`
+## Installateur hors ligne (recommandé) : `MoxCaisse-Setup.exe`
 
 Un seul fichier à copier sur une clé USB. Il installe sur n'importe quel PC Windows 10/11 64 bits, **sans Internet ni droits administrateur** :
 
 - le serveur de caisse et le back-office ;
 - Node.js (embarqué) ;
 - une base PostgreSQL 17 propre au PC (port 55432, accessible seulement depuis ce PC, mot de passe aléatoire) ;
-- des raccourcis : « Caisse POS » (bureau, menu Démarrer), « Arrêter Caisse POS », « Désinstaller Caisse POS ».
+- des raccourcis : « MoxCaisse » (bureau, menu Démarrer), « Arrêter MoxCaisse », « Désinstaller MoxCaisse ».
 
 Les données de démonstration sont proposées (réponse O). Le dossier d'installation est `%LOCALAPPDATA%\CaissePOS` : l'application et, dans `data\`, la base, les journaux et la configuration. Relancer un installateur plus récent met l'application à jour sans toucher aux données. Avant de modifier la base, il l'enregistre dans `data\sauvegardes\caisse-avant-mise-a-jour-<date>.dump` et relit la liste du contenu ; si la sauvegarde échoue, la base n'est pas modifiée. Quand la caisse est allumée, elle fait aussi une sauvegarde par jour dans ce dossier. Ces sauvegardes restent sur le même PC : copiez-les ailleurs (« Exploitation » → « Sauvegardes » → « Télécharger »). « Restaurer une sauvegarde », dans le menu Démarrer, remet la base dans l'état d'un fichier, sur ce PC ou sur un autre ; la base remplacée est gardée sous un autre nom et dans un fichier. Une installation interrompue reprend où elle s'est arrêtée. La désinstallation conserve `data\` (journal fiscal à conserver).
 
 **Construire l'installateur** (sur le PC de développement, PostgreSQL 17 installé dans `C:\Program Files\PostgreSQL\17`, ou indiqué par `PG_HOME`) :
 
 ```powershell
-node deployment/windows/build-setup.mjs            # crée deployment/windows/out/CaissePOS-Setup.exe
+node deployment/windows/build-setup.mjs            # crée deployment/windows/out/MoxCaisse-Setup.exe
 node deployment/windows/build-setup.mjs --out E:\  # et le copie sur la clé avec LISEZMOI.txt
 ```
 
@@ -24,7 +24,7 @@ node deployment/windows/build-setup.mjs --out E:\  # et le copie sur la clé ave
 
 ## Installation serveur avec PostgreSQL existant (ancienne méthode)
 
-Ce kit prépare le PC Windows du commerce comme serveur local Caisse POS. Il installe l’API et le back-office, mais utilise une instance PostgreSQL déjà installée. Les clients mobiles et les autres ordinateurs du réseau se connectent à l’adresse LAN de ce PC. Aucun accès Internet n’est nécessaire au fonctionnement quotidien après l’installation ; la première installation télécharge Node.js si nécessaire et les dépendances npm.
+Ce kit prépare le PC Windows du commerce comme serveur local MoxCaisse. Il installe l’API et le back-office, mais utilise une instance PostgreSQL déjà installée. Les clients mobiles et les autres ordinateurs du réseau se connectent à l’adresse LAN de ce PC. Aucun accès Internet n’est nécessaire au fonctionnement quotidien après l’installation ; la première installation télécharge Node.js si nécessaire et les dépendances npm.
 
 ## Préparer la clé USB
 
@@ -32,7 +32,7 @@ Copiez le dépôt complet sur la clé USB. Le dossier doit contenir `package-loc
 
 ## Installer sur le PC serveur
 
-1. Installez PostgreSQL et créez une base dédiée à Caisse POS. Gardez le port, le nom de base et les identifiants à portée de main.
+1. Installez PostgreSQL et créez une base dédiée à MoxCaisse. Gardez le port, le nom de base et les identifiants à portée de main.
 2. Connectez le PC au réseau local du commerce et insérez la clé.
 3. Ouvrez PowerShell **en tant qu’administrateur**, puis exécutez :
 
