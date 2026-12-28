@@ -12,7 +12,12 @@ import { Badge, Line } from '../../components/ui';
 import { useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { formatTND, isToday } from '../../utils/format';
+import {
+  formatQty,
+  formatTND,
+  isToday,
+  saleNet,
+} from '../../utils/format';
 
 export default function BackofficeHomeScreen() {
   const workspace = useWorkspace();
@@ -26,7 +31,7 @@ export default function BackofficeHomeScreen() {
       ),
     [sales],
   );
-  const revenue = todaySales.reduce((sum, sale) => sum + sale.total, 0);
+  const revenue = todaySales.reduce((sum, sale) => sum + saleNet(sale), 0);
   const average = todaySales.length ? revenue / todaySales.length : 0;
   const pending = sales.filter((sale) => sale.synced === false).length;
   const recent = useMemo(
@@ -102,7 +107,7 @@ export default function BackofficeHomeScreen() {
               >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>{p.name}</Text>
                 <Badge
-                  label={(p.stock ?? 0) <= 0 ? 'Rupture' : `${p.stock} restant(s)`}
+                  label={(p.stock ?? 0) <= 0 ? 'Rupture' : `${formatQty(p.stock ?? 0, p.unit)} restant(s)`}
                   kind={(p.stock ?? 0) <= 0 ? 'danger' : 'warning'}
                 />
               </View>
@@ -119,7 +124,7 @@ export default function BackofficeHomeScreen() {
               <Line
                 key={sale.id}
                 label={`${sale.time} · ${sale.customer}${sale.status === 'refunded' ? ' (remb.)' : ''}`}
-                value={formatTND(sale.total)}
+                value={formatTND(sale.status === 'refunded' ? sale.total : saleNet(sale))}
               />
             ))
           )}

@@ -4,11 +4,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { PaymentEvent, SaleEvent } from '@caisse/types';
-import { Prisma, StockMovementReason } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
-import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
+import { FiscalService } from '../fiscal/fiscal.service';
+import { PaymentModesService } from '../pos/payment-modes.service';
+import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { saleInclude, toSaleEvent } from '../sales/sale-event';
+import { StockService } from '../stock/stock.service';
 import {
   CloseHospitalityOrderDto,
   HospitalityOrderItemDto,
@@ -43,6 +46,9 @@ export class HospitalityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fiscal: FiscalService,
+    private readonly stock: StockService,
+    private readonly paymentModes: PaymentModesService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   async findTables(companyId: string, branchId: string) {
@@ -123,6 +129,7 @@ export class HospitalityService {
       if (products.length !== new Set(productIds).size) {
         throw new NotFoundException('Un ou plusieurs produits sont introuvables.');
       }
+      const prices = await this.promotions.pricesAt(tx, scope.companyId, products, new Date());
 
       const existingItems = await tx.hospitalityOrderItem.findMany({
         where: { orderId },
@@ -153,7 +160,7 @@ export class HospitalityService {
           data: {
             quantity,
             ...(existing.sentQuantity === 0
-              ? { productName: product.name, unitPrice: product.price }
+              ? { productName: product.name, unitPrice: prices.get(product.id)!.price }
               : {}),
           },
         });
@@ -167,7 +174,7 @@ export class HospitalityService {
             orderId,
             productId,
             productName: product.name,
-            unitPrice: product.price,
+            unitPrice: prices.get(productId)!.price,
             quantity: desired.quantity,
           },
         });
@@ -307,14 +314,14 @@ export class HospitalityService {
       if (order.status === 'closed' && order.saleId) {
         const existingSale = await tx.sale.findUnique({
           where: { id: order.saleId },
-          include: { items: true, refund: true },
+          include: saleInclude,
         });
         if (existingSale) {
           const tickets = await tx.fiscalRecord.findMany({
             where: { saleId: existingSale.id, ticketType: 'normal' },
             orderBy: { sequence: 'asc' },
           });
-          return this.saleEvent(
+          return toSaleEvent(
             existingSale,
             tickets.map((record) => this.fiscal.toSummary(record)),
           );
@@ -357,31 +364,13 @@ export class HospitalityService {
         where: { companyId: scope.companyId, id: { in: productIds } },
       });
       const productsById = new Map(products.map((product) => [product.id, product]));
-      const quantities = new Map<number, number>();
-      for (const item of items) {
-        if (item.productId === null) continue;
-        quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
-      }
-      for (const [productId, quantity] of quantities) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-        const updated = await tx.product.updateMany({
-          where: { id: productId, companyId: scope.companyId, stock: { gte: quantity } },
-          data: { stock: { decrement: quantity } },
-        });
-        if (updated.count !== 1)
-          throw new ConflictException(`Stock insuffisant pour ${product.name}.`);
-      }
-
       const subtotal = this.roundTnd(
         items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
       );
-      const amountReceived = input.paymentMethod === 'cash' ? input.amountReceived : undefined;
-      if (amountReceived !== undefined && amountReceived < subtotal) {
-        throw new BadRequestException('Le montant reçu est inférieur au total de la commande.');
+      const payment = await this.paymentModes.resolve(tx, scope.companyId, input, subtotal);
+      if (payment.parts.some((part) => part.kind === 'store_credit')) {
+        throw new BadRequestException('Un bon d’achat se prend à la caisse, pas à la table.');
       }
-      const change =
-        amountReceived === undefined ? undefined : this.roundTnd(amountReceived - subtotal);
       const sale = await tx.sale.create({
         data: {
           companyId: scope.companyId,
@@ -390,9 +379,9 @@ export class HospitalityService {
           subtotal,
           amount: subtotal,
           currency: 'TND',
-          paymentMethod: input.paymentMethod,
-          amountReceived,
-          change,
+          paymentMethod: payment.method,
+          amountReceived: payment.amountReceived,
+          change: payment.change,
           status: 'completed',
           items: {
             create: items.map((item) => {
@@ -403,70 +392,41 @@ export class HospitalityService {
                 productName: item.productName,
                 unitPrice: item.unitPrice,
                 quantity: item.quantity,
+                unit: product?.unit ?? 'piece',
+                unitCost: product?.averageCost ?? null,
                 lineTotal: this.roundTnd(item.unitPrice * item.quantity),
+                netTotal: this.roundTnd(item.unitPrice * item.quantity),
                 taxRate: product?.taxRate ?? 19,
                 stockTrackedAtSale: product !== undefined && product.stock !== null,
               };
             }),
           },
         },
-        include: { items: true, refund: true },
+        include: saleInclude,
       });
 
-      for (const [productId, quantity] of quantities) {
-        const product = productsById.get(productId);
-        if (!product || product.stock === null) continue;
-        await tx.stockMovement.create({
-          data: {
-            companyId: scope.companyId,
-            productId,
-            productName: product.name,
-            saleId: sale.id,
-            userId: scope.userId,
-            quantityDelta: -quantity,
-            reason: StockMovementReason.sale,
-          },
-        });
-      }
+      await this.stock.moveSale(tx, scope, sale.id, 'sale', sale.items);
 
-      const payment = await tx.payment.create({
+      const payments = await this.paymentModes.record(
+        tx,
+        sale,
+        payment.parts,
+        cashSession?.id ?? null,
+      );
+      const fiscalTicket = await this.fiscal.recordSale(
+        tx,
+        { ...sale, payments: payment.parts },
+        scope.userId,
+        registerId,
+      );
+      const event = toSaleEvent({ ...sale, payments }, [fiscalTicket]);
+      await tx.syncOutbox.create({
         data: {
-          saleId: sale.id,
-          companyId: scope.companyId,
-          branchId: scope.branchId,
-          amount: sale.amount,
-          method: input.paymentMethod,
-          status: 'approved',
-          ...(cashSession ? { cashSessionId: cashSession.id } : {}),
+          entityType: 'sale',
+          entityId: event.id,
+          eventType: 'sale.created',
+          payload: JSON.parse(JSON.stringify(event)),
         },
-      });
-      const fiscalTicket = await this.fiscal.recordSale(tx, sale, scope.userId, registerId);
-      const event = this.saleEvent(sale, [fiscalTicket]);
-      const paymentEvent: PaymentEvent = {
-        id: payment.id,
-        saleId: payment.saleId,
-        companyId: payment.companyId,
-        branchId: payment.branchId,
-        amount: payment.amount,
-        method: payment.method,
-        status: payment.status,
-        createdAt: payment.createdAt.toISOString(),
-      };
-      await tx.syncOutbox.createMany({
-        data: [
-          {
-            entityType: 'sale',
-            entityId: event.id,
-            eventType: 'sale.created',
-            payload: JSON.parse(JSON.stringify(event)),
-          },
-          {
-            entityType: 'payment',
-            entityId: paymentEvent.id,
-            eventType: 'payment.created',
-            payload: JSON.parse(JSON.stringify(paymentEvent)),
-          },
-        ],
       });
       await tx.hospitalityOrder.update({
         where: { id: order.id },
@@ -550,86 +510,6 @@ export class HospitalityService {
       })),
       createdAt: ticket.createdAt.toISOString(),
       updatedAt: ticket.updatedAt.toISOString(),
-    };
-  }
-
-  private saleEvent(
-    sale: {
-    id: string;
-    companyId: string;
-    branchId: string;
-    customerName: string;
-    customerId: number | null;
-    priceOverrideApprovedById: string | null;
-    subtotal: number;
-    discount: number;
-    amount: number;
-    currency: string;
-    paymentMethod: 'cash' | 'card' | 'mobile';
-    amountReceived: number | null;
-    change: number | null;
-    status: 'pending' | 'completed' | 'cancelled';
-    createdAt: Date;
-    items: Array<{
-      productId: number | null;
-      productName: string;
-      unitPrice: number;
-      quantity: number;
-      lineTotal: number;
-    }>;
-    refund: {
-      id: string;
-      saleId: string;
-      companyId: string;
-      branchId: string;
-      amount: number;
-      reason: string;
-      userId: string;
-      createdAt: Date;
-    } | null;
-    },
-    fiscalTickets: FiscalTicketSummary[] = [],
-  ): SaleEvent {
-    return {
-      id: sale.id,
-      companyId: sale.companyId,
-      branchId: sale.branchId,
-      customerName: sale.customerName,
-      ...(sale.customerId !== null ? { customerId: sale.customerId } : {}),
-      ...(sale.priceOverrideApprovedById
-        ? { priceOverrideApprovedById: sale.priceOverrideApprovedById }
-        : {}),
-      subtotal: sale.subtotal,
-      discount: sale.discount,
-      amount: sale.amount,
-      currency: sale.currency,
-      paymentMethod: sale.paymentMethod,
-      ...(sale.amountReceived !== null ? { amountReceived: sale.amountReceived } : {}),
-      ...(sale.change !== null ? { change: sale.change } : {}),
-      status: sale.status,
-      ...(sale.refund
-        ? {
-            refund: {
-              id: sale.refund.id,
-              saleId: sale.refund.saleId,
-              companyId: sale.refund.companyId,
-              branchId: sale.refund.branchId,
-              amount: sale.refund.amount,
-              reason: sale.refund.reason,
-              userId: sale.refund.userId,
-              createdAt: sale.refund.createdAt.toISOString(),
-            },
-          }
-        : {}),
-      createdAt: sale.createdAt.toISOString(),
-      items: sale.items.map((item) => ({
-        productId: item.productId,
-        productName: item.productName,
-        unitPrice: item.unitPrice,
-        quantity: item.quantity,
-        lineTotal: item.lineTotal,
-      })),
-      ...(fiscalTickets.length > 0 ? { fiscalTickets } : {}),
     };
   }
 

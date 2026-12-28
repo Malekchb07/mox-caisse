@@ -110,7 +110,7 @@ Le backend est construit avec NestJS. Les modules enregistrés dans l’applicat
 - la salle et la cuisine, les sessions de caisse, les achats ;
 - la synchronisation.
 
-En production, `JWT_SECRET` (32 caractères minimum) est obligatoire. `CORS_ORIGINS` restreint les origines autorisées, et `FISCAL_GATEWAY_URL` branche la passerelle de transmission fiscale.
+En production, `JWT_SECRET` (32 caractères minimum) est obligatoire. `CORS_ORIGINS` restreint les origines autorisées, et `FISCAL_GATEWAY_URL` branche la passerelle de transmission fiscale. `BACKUP_DIR` et `PG_BIN_DIR` activent les sauvegardes quotidiennes et `ALLOW_LOCAL_SERVICES=1` permet une passerelle SMS du réseau local : l’installateur Windows les règle seul, à ne pas définir sur une version en ligne partagée. Changer `JWT_SECRET` oblige à saisir de nouveau les mots de passe de messagerie.
 
 La validation des entrées est configurée au niveau global. La documentation Swagger est exposée à `/api/docs` lorsque le backend est lancé.
 
@@ -128,8 +128,8 @@ Ce dépôt contient un prototype avancé sur le plan des écrans mobiles et une 
 - L’impression fonctionne depuis le navigateur (imprimante thermique Windows) et vers une imprimante réseau ESC/POS. Sur mobile, l’impression passe par une imprimante thermique Bluetooth BLE (la plupart des modèles 58/80 mm « double mode ») ; elle demande un build natif (`npm run android -w @caisse/mobile`) et ne fonctionne pas dans Expo Go. Les imprimantes uniquement Bluetooth classique ne sont pas encore prises en charge.
 - La transmission à la plateforme du ministère des Finances n’est pas active : le protocole officiel NACEF n’est accessible qu’aux fournisseurs accrédités. Les tickets restent conservés et chaînés, et seront transmis dès que la passerelle sera configurée.
 - Une vente enregistrée hors ligne n’obtient son ticket fiscal numéroté qu’à la synchronisation.
-- Le back-office web fournit le tableau de bord, la gestion du catalogue et la consultation des ventes. Les achats, fournisseurs, clients et rapports approfondis ne sont pas encore des écrans web intégrés au backend.
-- Les modules de gestion du stock, des achats, des fournisseurs, des abonnements, de la fiscalité et d’autres domaines évoqués dans l’architecture sont des pistes d’évolution, et non des fonctions à présumer entièrement opérationnelles.
+- Le back-office web fournit le tableau de bord, la gestion du catalogue et la consultation des ventes. Il couvre aussi le stock, les clients, les factures, la fidélité, les commandes et livraisons, les achats, les fournisseurs, les rapports, et l’exploitation : sauvegardes, journal des actions, messages et export comptable.
+- Les abonnements et d’autres domaines évoqués dans l’architecture sont des pistes d’évolution, et non des fonctions à présumer entièrement opérationnelles.
 
 ## Lancer les applications
 

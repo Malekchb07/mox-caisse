@@ -133,6 +133,7 @@ const TENANTS = [
       { name: 'Eau minérale 1,5L', price: 1.2, barcode: '201', category: 'Boissons', stock: 36 },
       { name: 'Lait', price: 1.5, barcode: '202', category: 'Épicerie', stock: 20 },
       { name: 'Huile d’olive', price: 18, barcode: '203', category: 'Épicerie', stock: 12 },
+      { name: 'Pommes (au kilo)', price: 4.2, barcode: '204', category: 'Fruits et légumes', stock: 25.5, unit: 'kg', taxRate: 0 },
     ],
     users: [
       {
@@ -438,24 +439,19 @@ async function seedCafeOperations(company, branch, users) {
       },
     });
     if (sale.refund) {
-      await prisma.refund.upsert({
-        where: { saleId: sale.id },
-        update: {
-          companyId: company.id,
-          branchId: branch.id,
-          amount,
-          reason: 'Remboursement de démonstration',
-          userId: manager.id,
-        },
-        create: {
-          saleId: sale.id,
-          companyId: company.id,
-          branchId: branch.id,
-          amount,
-          reason: 'Remboursement de démonstration',
-          userId: manager.id,
-        },
-      });
+      // Une vente peut avoir plusieurs retours : on ne crée celui-ci qu'une fois.
+      if (!(await prisma.refund.findFirst({ where: { saleId: sale.id } }))) {
+        await prisma.refund.create({
+          data: {
+            saleId: sale.id,
+            companyId: company.id,
+            branchId: branch.id,
+            amount,
+            reason: 'Remboursement de démonstration',
+            userId: manager.id,
+          },
+        });
+      }
     }
   }
 
@@ -925,6 +921,12 @@ async function main() {
       await seedCafeOperations(company, branch, users);
     }
   }
+
+  // Le stock de démonstration vient d'être remis à zéro : les niveaux par dépôt
+  // sont recréés par le serveur à partir du total de chaque article.
+  await prisma.stockLevel.deleteMany({
+    where: { product: { company: { name: { in: TENANTS.map((tenant) => tenant.name) } } } },
+  });
 
   const legacyCompany = await prisma.company.findFirst({ where: { name: 'Caisse Demo' } });
   if (legacyCompany) {

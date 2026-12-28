@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { FiscalService } from '../fiscal/fiscal.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { StockService } from '../stock/stock.service';
 import { CreateBranchDto, UpdateBranchDto } from './branches.dto';
 
 const branchSelect = {
@@ -22,6 +23,7 @@ export class BranchesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly fiscal: FiscalService,
+    private readonly stock: StockService,
   ) {}
 
   findAll(companyId: string) {
@@ -33,14 +35,18 @@ export class BranchesService {
   }
 
   create(companyId: string, input: CreateBranchDto) {
-    return this.prisma.branch.create({
-      data: {
-        companyId,
-        name: input.name.trim(),
-        businessType: input.businessType,
-        address: input.address ?? null,
-      },
-      select: branchSelect,
+    return this.prisma.$transaction(async (tx) => {
+      const branch = await tx.branch.create({
+        data: {
+          companyId,
+          name: input.name.trim(),
+          businessType: input.businessType,
+          address: input.address ?? null,
+        },
+        select: branchSelect,
+      });
+      await this.stock.ensureMainWarehouse(tx, companyId, branch.id);
+      return branch;
     });
   }
 

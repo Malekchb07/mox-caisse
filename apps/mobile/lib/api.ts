@@ -1,18 +1,23 @@
 import Constants from 'expo-constants';
 import { useSettingsStore } from '../src/state/settingsStore';
 import type {
+  CustomerLoyalty,
+  OrderView,
+  VoucherView,
   DiningTableEvent,
   FiscalTicket,
   FiscalTicketRef,
   HospitalityOrderEvent,
   KitchenTicketEvent,
+  PaymentKind,
+  PosConfig,
   SaleEvent,
   SalePageEvent,
   SessionWorkspace,
 } from '@caisse/types';
 
 import type { StockMovementEvent } from '@caisse/types';
-import type { Client, PaymentMethod, Product, SaleRecord } from '../src/types';
+import type { Client, Product, SaleRecord } from '../src/types';
 
 const configuredApiUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
@@ -57,7 +62,7 @@ export type LoginResponse = {
 
 export type ProductPayload = Pick<
   Product,
-  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold' | 'taxRate'
+  'name' | 'price' | 'barcode' | 'category' | 'stock' | 'lowStockThreshold' | 'taxRate' | 'unit'
 >;
 export type ProductUpdatePayload = Omit<ProductPayload, 'stock'>;
 export type StockMovement = StockMovementEvent;
@@ -76,7 +81,9 @@ export type CreateSalePayload = {
   customerName: string;
   customerId?: number;
   discount: number;
-  paymentMethod: 'cash' | 'card' | 'mobile';
+  /** Ancienne forme, pour les ventes hors ligne d'avant le paiement mixte. */
+  paymentMethod?: PaymentKind;
+  payments?: Array<{ code: string; amount: number; reference?: string }>;
   amountReceived?: number;
   createdAt: string;
   /** Caisse du moment de la vente (une vente hors ligne la garde à la synchronisation). */
@@ -99,37 +106,7 @@ export type SaleCatalogConflict = {
   reason: 'product_deleted' | 'catalog_changed';
 };
 
-export type SaleResponse = {
-  id: string;
-  companyId: string;
-  branchId: string;
-  customerName: string;
-  customerId?: number | null;
-  subtotal: number;
-  discount: number;
-  amount: number;
-  currency: string;
-  paymentMethod: 'cash' | 'card' | 'mobile';
-  amountReceived?: number | null;
-  change?: number | null;
-  status: 'pending' | 'completed' | 'cancelled';
-  refund?: {
-    amount: number;
-    reason: string;
-    userId: string;
-    createdAt: string;
-  };
-  createdAt: string;
-  items: Array<{
-    productId: number | null;
-    productName: string;
-    unitPrice: number;
-    quantity: number;
-    lineTotal: number;
-    taxRate?: number;
-  }>;
-  fiscalTickets?: FiscalTicketRef[];
-};
+export type SaleResponse = SaleEvent;
 
 export type ClientPayload = Pick<Client, 'name' | 'phone' | 'email'>;
 
@@ -446,30 +423,92 @@ export async function updateKitchenTicket(
 
 export async function closeHospitalityOrder(
   orderId: string,
-  paymentMethod: 'cash' | 'card' | 'mobile',
+  payment: Pick<CreateSalePayload, 'payments' | 'amountReceived'>,
   token: string,
 ): Promise<SaleEvent> {
   const response = await fetchApi(`/hospitality/orders/${encodeURIComponent(orderId)}/close`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paymentMethod }),
+    body: JSON.stringify(payment),
   });
   if (!response.ok) throw await readApiError(response, 'Impossible d’encaisser la commande.');
   return response.json() as Promise<SaleEvent>;
 }
 
-export async function refundSale(id: string, reason: string, token: string): Promise<SaleResponse> {
+export type RefundPayload = {
+  id: string;
+  reason: string;
+  lines: Array<{ itemId: string; quantity: number; restock: boolean }>;
+  /** Mode dans lequel tout est rendu ; absent, ceux de la vente. */
+  paymentCode?: string;
+};
+
+export async function getPosConfig(token: string): Promise<PosConfig> {
+  const response = await fetchApi('/pos/config', {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw await readApiError(response, 'Réglages de caisse indisponibles.');
+  return response.json() as Promise<PosConfig>;
+}
+
+export async function refundSale(
+  id: string,
+  input: RefundPayload,
+  token: string,
+): Promise<SaleResponse> {
   const response = await fetchApi(`/sales/${encodeURIComponent(id)}/refunds`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify(input),
   });
   if (!response.ok) throw await readApiError(response, 'Impossible de rembourser la vente.');
   return response.json() as Promise<SaleResponse>;
 }
+
+async function loyaltyRequest<T>(path: string, token: string, body?: unknown): Promise<T> {
+  const response = await fetchApi(`/loyalty${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Fidélité indisponible.');
+  return response.json() as Promise<T>;
+}
+
+export const getCustomerLoyalty = (clientId: number, token: string) =>
+  loyaltyRequest<CustomerLoyalty>(`/customers/${clientId}`, token);
+export const getVoucher = (code: string, token: string) =>
+  loyaltyRequest<VoucherView>(`/vouchers/by-code/${encodeURIComponent(code)}`, token);
+export const convertLoyaltyPoints = (
+  clientId: number,
+  input: { id: string; count: number },
+  token: string,
+) => loyaltyRequest<VoucherView>(`/customers/${clientId}/convert`, token, input);
+export const addLoyaltyCard = (clientId: number, number: string, token: string) =>
+  loyaltyRequest<{ number: string }>(`/customers/${clientId}/cards`, token, { number });
+export const addSubscriptionVisit = (id: string, visitId: string, token: string) =>
+  loyaltyRequest<unknown>(`/subscriptions/${encodeURIComponent(id)}/visits`, token, { id: visitId });
+
+async function ordersRequest<T>(path: string, token: string, body?: object): Promise<T> {
+  const response = await fetchApi(`/orders${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Commandes indisponibles.');
+  return response.json() as Promise<T>;
+}
+
+export type OrderAction = 'accept' | 'prepare' | 'pay' | 'deliver';
+export const getOpenOrders = (token: string) => ordersRequest<OrderView[]>('?status=open', token);
+export const getNewOrderCount = async (token: string) =>
+  (await ordersRequest<{ new: number }>('/summary', token)).new;
+export const orderAction = (id: string, action: OrderAction, body: object, token: string) =>
+  ordersRequest<OrderView>(`/${encodeURIComponent(id)}/${action}`, token, body);
 
 export async function getClients(token: string): Promise<Client[]> {
   const response = await fetchApi('/customers', {
@@ -562,8 +601,6 @@ async function postSale(
 }
 
 export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRecord {
-  const paymentMethod: PaymentMethod =
-    sale.paymentMethod === 'cash' ? 'Cash' : sale.paymentMethod === 'card' ? 'Carte' : 'Mobile';
   const date = new Date(sale.createdAt);
 
   return {
@@ -575,12 +612,20 @@ export function toSaleRecord(sale: SaleResponse, localSale?: SaleRecord): SaleRe
       name: item.productName,
       price: item.unitPrice,
       qty: item.quantity,
+      unit: item.unit,
       taxRate: item.taxRate,
+      saleItemId: item.id,
+      netTotal: item.netTotal,
+      returnedQuantity: item.returnedQuantity,
+      listPrice: item.listPrice,
+      promotionName: item.promotionName,
     })),
     subtotal: sale.subtotal,
     discount: sale.discount || undefined,
     total: sale.amount,
-    paymentMethod,
+    payments: sale.payments,
+    refunds: sale.refunds,
+    refundedAmount: sale.refundedAmount,
     amountReceived: sale.amountReceived ?? undefined,
     change: sale.change ?? undefined,
     date: sale.createdAt,
@@ -632,7 +677,7 @@ export async function getFiscalTicketEscPos(
 export type TrainingTicketPayload = {
   items: Array<{ productId: number; quantity: number }>;
   discount: number;
-  paymentMethod: 'cash' | 'card' | 'mobile';
+  paymentMethod: PaymentKind | 'mixed';
   amountReceived?: number;
 };
 

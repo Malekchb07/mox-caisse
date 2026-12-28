@@ -19,6 +19,7 @@ export function PosPage() {
           </p>
         </div>
         <div className="header-actions">
+          <Link to="/orders">Commandes</Link>
           {workspace.modules.includes('backoffice.dashboard') ? <Link to="/">Back-office</Link> : null}
           <button type="button" className="ghost" onClick={logout}>
             Déconnexion

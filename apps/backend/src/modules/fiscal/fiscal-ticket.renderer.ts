@@ -1,4 +1,5 @@
-import { formatMillimes } from './fiscal.math';
+import { PAYMENT_KIND_LABELS } from '@caisse/types';
+import { formatMillimes, lineTotalMillimes } from './fiscal.math';
 
 /** Contenu canonique d'un ticket, tel qu'il est chaîné dans le journal fiscal. */
 export type FiscalTicketPayload = {
@@ -30,10 +31,14 @@ export type FiscalTicketPayload = {
   lines: Array<{
     name: string;
     quantity: number;
+    /** Unité de mesure, absente pour une vente à la pièce. */
+    unit?: string;
     taxRate: number;
     unitPriceHtMillimes: number;
     unitPriceTtcMillimes: number;
     netTtcMillimes: number;
+    /** Présent quand il diffère de prix × quantité (retours successifs d'une pesée). */
+    grossTtcMillimes?: number;
   }>;
   grossTtcMillimes: number;
   discountMillimes: number;
@@ -45,8 +50,25 @@ export type FiscalTicketPayload = {
     method: string | null;
     amountPaidMillimes: number | null;
     changeMillimes: number | null;
+    /** Détail par mode de paiement (absent des tickets antérieurs au paiement mixte). */
+    parts?: FiscalPaymentPart[];
   };
 };
+
+export type FiscalPaymentPart = {
+  method: string;
+  label: string;
+  kind: string;
+  amountMillimes: number;
+  reference?: string;
+};
+
+const UNIT_SYMBOLS: Record<string, string> = { kg: 'kg', litre: 'L', metre: 'm' };
+
+function formatQuantity(quantity: number, unit?: string): string {
+  const symbol = unit ? UNIT_SYMBOLS[unit] : undefined;
+  return symbol ? `${quantity.toFixed(3)} ${symbol}` : String(quantity);
+}
 
 const OPERATION_LABELS: Record<FiscalTicketPayload['operationType'], string> = {
   sale: 'VENTE',
@@ -60,11 +82,7 @@ const TICKET_TYPE_LABELS: Record<FiscalTicketPayload['ticketType'], string> = {
   proforma: 'PRO-FORMA - NON FISCAL',
 };
 
-const PAYMENT_LABELS: Record<string, string> = {
-  cash: 'Espèces',
-  card: 'Carte bancaire',
-  mobile: 'Paiement mobile',
-};
+const PAYMENT_LABELS: Record<string, string> = PAYMENT_KIND_LABELS;
 
 /** Centre le texte et le replie sur plusieurs lignes au lieu de le tronquer. */
 function center(text: string, width: number): string[] {
@@ -156,13 +174,17 @@ export function renderTicketLines(
   lines.push(justify('Article', 'Total TTC', width));
   for (const line of payload.lines) {
     lines.push(line.name.slice(0, width));
-    lines.push(
-      justify(
-        `  ${line.quantity} x ${formatMillimes(line.unitPriceHtMillimes)} HT (TVA ${line.taxRate}%)`,
-        formatMillimes(line.quantity * line.unitPriceTtcMillimes),
-        width,
-      ),
+    const total = formatMillimes(
+      line.grossTtcMillimes ?? lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity),
     );
+    const price = `  ${formatQuantity(line.quantity, line.unit)} x ${formatMillimes(line.unitPriceHtMillimes)} HT`;
+    const rate = `(TVA ${line.taxRate}%)`;
+    if (`${price} ${rate} ${total}`.length <= width) {
+      lines.push(justify(`${price} ${rate}`, total, width));
+    } else {
+      // Papier étroit : le taux passe à la ligne plutôt que d'être coupé.
+      lines.push(price.slice(0, width), justify(`  ${rate}`, total, width));
+    }
   }
   lines.push(separator);
   if (payload.discountMillimes > 0) {
@@ -181,15 +203,33 @@ export function renderTicketLines(
   }
   lines.push(justify('TOTAL TTC (TND)', formatMillimes(payload.totalTtcMillimes), width));
   lines.push(separator);
-  lines.push(
-    justify(
-      'Paiement',
-      payload.payment.method ? (PAYMENT_LABELS[payload.payment.method] ?? payload.payment.method) : '-',
-      width,
-    ),
-  );
+  const parts = payload.payment.parts ?? [];
+  if (parts.length > 1) {
+    lines.push(payload.operationType === 'refund' ? 'Remboursé en' : 'Payé en');
+    for (const part of parts) {
+      lines.push(justify(`  ${part.label}`, formatMillimes(part.amountMillimes), width));
+    }
+  } else {
+    const method = payload.payment.method;
+    lines.push(
+      justify(
+        'Paiement',
+        parts[0]?.label ?? (method ? (PAYMENT_LABELS[method] ?? method) : '-'),
+        width,
+      ),
+    );
+  }
+  for (const part of parts) {
+    if (part.reference) lines.push(`Réf. ${part.label} : ${part.reference}`.slice(0, width));
+  }
   if (payload.payment.amountPaidMillimes !== null) {
-    lines.push(justify('Montant payé', formatMillimes(payload.payment.amountPaidMillimes), width));
+    lines.push(
+      justify(
+        parts.length > 1 ? 'Espèces reçues' : 'Montant payé',
+        formatMillimes(payload.payment.amountPaidMillimes),
+        width,
+      ),
+    );
   }
   if (payload.payment.changeMillimes !== null) {
     lines.push(justify('Montant rendu', formatMillimes(payload.payment.changeMillimes), width));

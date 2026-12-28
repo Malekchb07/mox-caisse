@@ -1,76 +1,29 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { PaymentEvent } from '@caisse/types';
 
-import { PaymentsRepository } from './payments.repository';
+import { toPaymentEvent } from '../pos/payment-modes.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+type Scope = { companyId: string; branchId: string };
+
+/** Consultation seule : un paiement naît d'une vente et ne se modifie jamais à part. */
 @Injectable()
 export class PaymentsService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly paymentsRepository: PaymentsRepository,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  async findAll(): Promise<PaymentEvent[]> {
-    return this.paymentsRepository.findAll();
-  }
-
-  async findById(id: string): Promise<PaymentEvent | null> {
-    return this.paymentsRepository.findById(id);
-  }
-
-  async create(payload: {
-    id: string;
-    saleId: string;
-    companyId: string;
-    branchId: string;
-    amount: number;
-    method: 'cash' | 'card' | 'mobile';
-    createdAt: string;
-  }): Promise<PaymentEvent> {
-    const sale = await this.prisma.sale.findUnique({
-      where: { id: payload.saleId },
+  async findAll({ companyId, branchId }: Scope): Promise<PaymentEvent[]> {
+    const rows = await this.prisma.payment.findMany({
+      where: { companyId, branchId },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
     });
-
-    if (!sale) {
-      throw new NotFoundException(`Sale ${payload.saleId} does not exist`);
-    }
-
-    if (sale.companyId !== payload.companyId || sale.branchId !== payload.branchId) {
-      throw new BadRequestException('Payment must reference a sale in the same company and branch');
-    }
-
-    const event: PaymentEvent = {
-      id: payload.id,
-      saleId: payload.saleId,
-      companyId: payload.companyId,
-      branchId: payload.branchId,
-      amount: payload.amount,
-      method: payload.method,
-      status: 'pending',
-      createdAt: payload.createdAt,
-    };
-
-    const saved = await this.paymentsRepository.create(event);
-
-    await this.prisma.syncOutbox.create({
-      data: {
-        entityType: 'payment',
-        entityId: saved.id,
-        eventType: 'payment.created',
-        payload: JSON.parse(JSON.stringify(saved)),
-      },
-    });
-
-    return saved;
+    return rows.map(toPaymentEvent);
   }
 
-  async update(id: string, payload: Partial<PaymentEvent>): Promise<PaymentEvent | null> {
-    return this.paymentsRepository.update(id, payload);
-  }
-
-  async remove(id: string): Promise<boolean> {
-    return this.paymentsRepository.remove(id);
+  async findById({ companyId, branchId }: Scope, id: string): Promise<PaymentEvent> {
+    const row = await this.prisma.payment.findFirst({ where: { id, companyId, branchId } });
+    if (!row) throw new NotFoundException('Paiement introuvable.');
+    return toPaymentEvent(row);
   }
 }

@@ -43,6 +43,8 @@ test(
     const createdProductIds = [];
     let sessionId;
     let purchaseId;
+    let receiptId;
+    const documentDay = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);
     let supplierId;
     let app;
     let serverStarted = false;
@@ -227,8 +229,11 @@ test(
             method: 'POST',
             headers: foreignHeaders,
             body: JSON.stringify({
+              id: randomUUID(),
+              type: 'order',
+              documentDay,
               supplierId,
-              items: [{ productId: product.id, quantity: 1, unitCost: 1 }],
+              lines: [{ productId: product.id, quantity: 1, unitCost: 1, vatRate: 19 }],
             }),
           })
         ).status,
@@ -239,14 +244,18 @@ test(
         method: 'POST',
         headers: managerHeaders,
         body: JSON.stringify({
+          id: randomUUID(),
+          type: 'order',
+          draft: true,
+          documentDay,
           supplierId,
-          items: [{ productId: product.id, quantity: 5, unitCost: 3.25 }],
+          lines: [{ productId: product.id, quantity: 5, unitCost: 3.25, vatRate: 19 }],
         }),
       });
       assert.equal(createPurchase.status, 201);
       const purchase = await createPurchase.json();
       purchaseId = purchase.id;
-      assert.equal(purchase.totalAmount, 16.25);
+      assert.deepEqual([purchase.totalHt, purchase.totalTtc], [16.25, 19.338]);
       assert.equal(purchase.status, 'draft');
       const purchases = await fetch(`${baseUrl}/purchases`, { headers: managerHeaders });
       assert.equal(purchases.status, 200);
@@ -256,30 +265,39 @@ test(
         2,
       );
 
-      const received = await fetch(`${baseUrl}/purchases/${purchaseId}/receive`, {
+      const confirmed = await fetch(`${baseUrl}/purchases/${purchaseId}/confirm`, {
         method: 'POST',
         headers: managerHeaders,
       });
+      assert.equal(confirmed.status, 201);
+      const receive = (id) =>
+        fetch(`${baseUrl}/purchases`, {
+          method: 'POST',
+          headers: managerHeaders,
+          body: JSON.stringify({
+            id,
+            type: 'receipt',
+            documentDay,
+            supplierId,
+            lines: [
+              { sourceItemId: purchase.items[0].id, quantity: 5, unitCost: 3.25, vatRate: 19 },
+            ],
+          }),
+        });
+      receiptId = randomUUID();
+      const received = await receive(receiptId);
       assert.equal(received.status, 201);
-      assert.equal((await received.json()).status, 'received');
+      assert.equal((await received.json()).status, 'validated');
       assert.equal(
         (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock,
         7,
       );
       const movement = await prisma.stockMovement.findFirstOrThrow({
-        where: { purchaseId },
+        where: { purchaseId: receiptId },
       });
       assert.equal(movement.quantityDelta, 5);
       assert.equal(movement.reason, 'purchase');
-      assert.equal(
-        (
-          await fetch(`${baseUrl}/purchases/${purchaseId}/receive`, {
-            method: 'POST',
-            headers: managerHeaders,
-          })
-        ).status,
-        409,
-      );
+      assert.equal((await receive(randomUUID())).status, 409);
       assert.equal(
         (await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock,
         7,
@@ -313,10 +331,8 @@ test(
     } finally {
       if (serverStarted) await app.close();
       await purgeFiscal(prisma, [companyId, foreignCompanyId]);
-      if (purchaseId) {
-        await prisma.stockMovement.deleteMany({ where: { purchaseId } });
-        await prisma.purchase.deleteMany({ where: { id: purchaseId } });
-      }
+      await prisma.stockMovement.deleteMany({ where: { purchase: { companyId } } });
+      await prisma.purchase.deleteMany({ where: { companyId } });
       if (sessionId) {
         await prisma.payment.updateMany({
           where: { cashSessionId: sessionId },

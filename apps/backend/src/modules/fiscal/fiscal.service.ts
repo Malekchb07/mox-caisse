@@ -10,12 +10,15 @@ import { CashRegister, FiscalOperationType, FiscalRecord, FiscalTicketType, Pris
 import { connect } from 'node:net';
 import QRCode from 'qrcode';
 
-import { FiscalTicketRef } from '@caisse/types';
+import { FiscalTicketRef, PaymentKind, PaymentPart } from '@caisse/types';
 
+import { assertQuantityFitsUnit } from '../stock/quantity';
 import { PrismaService } from '../prisma/prisma.service';
 import { CashRegistersService } from './cash-registers.service';
 import { FiscalTransmissionService } from './fiscal-transmission.service';
+import { PromotionsService } from '../pos/promotions.service';
 import {
+  FiscalPaymentPart,
   FiscalTicketPayload,
   renderTicketEscPos,
   renderTicketLines,
@@ -24,10 +27,12 @@ import { FISCAL_IMMUTABILITY_SQL } from './fiscal.immutability';
 import {
   chainHash,
   computeFiscalTotals,
+  FiscalTotals,
   formatMillimes,
   GENESIS_HASH,
   mergeTaxBreakdowns,
   TaxBreakdownEntry,
+  lineTotalMillimes,
   toMillimes,
   tunisBusinessDate,
 } from './fiscal.math';
@@ -57,7 +62,9 @@ export type SaleForFiscal = {
   customerName: string;
   discount: number;
   amount: number;
+  /** Nature du paiement, ou « mixed » ; le détail est dans `payments`. */
   paymentMethod: string;
+  payments?: PaymentPart[];
   amountReceived: number | null;
   change: number | null;
   createdAt: Date;
@@ -66,6 +73,7 @@ export type SaleForFiscal = {
     productName: string;
     unitPrice: number;
     quantity: number;
+    unit?: string;
     taxRate: number;
   }>;
 };
@@ -84,6 +92,8 @@ type AppendInput = {
   customerName: string | null;
   reason: string | null;
   sale: SaleForFiscal;
+  /** Totaux déjà établis (retour, copie) ; sinon calculés depuis les lignes de la vente. */
+  totals?: FiscalTotals;
   /** Signe appliqué au grand total perpétuel (0 pour une copie). */
   grandTotalSign: 1 | -1 | 0;
 };
@@ -105,6 +115,7 @@ export class FiscalService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly transmission: FiscalTransmissionService,
     private readonly registers: CashRegistersService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   private async registerById(client: Tx | PrismaService, registerId: string, branchId: string) {
@@ -154,7 +165,8 @@ export class FiscalService implements OnModuleInit {
   async recordRefund(
     tx: Tx,
     sale: SaleForFiscal,
-    refund: { id: string; reason: string; createdAt: Date },
+    refund: { id: string; reason: string; createdAt: Date; amount: number },
+    settlement: { method: string; payments: PaymentPart[]; totals: FiscalTotals },
     userId: string,
     registerId: string,
   ): Promise<FiscalTicketSummary> {
@@ -172,7 +184,15 @@ export class FiscalService implements OnModuleInit {
       originalRecord: original,
       customerName: sale.customerName,
       reason: refund.reason,
-      sale: { ...sale, amountReceived: null, change: null },
+      sale: {
+        ...sale,
+        amount: refund.amount,
+        paymentMethod: settlement.method,
+        payments: settlement.payments,
+        amountReceived: null,
+        change: null,
+      },
+      totals: settlement.totals,
       grandTotalSign: -1,
     });
     return this.toSummary(record);
@@ -202,6 +222,7 @@ export class FiscalService implements OnModuleInit {
         customerName: payload.customerName,
         reason: payload.reason,
         sale: this.saleFromPayload(original, payload),
+        totals: this.totalsFromPayload(payload),
         grandTotalSign: 0,
       });
       await tx.fiscalAuditEvent.create({
@@ -229,7 +250,7 @@ export class FiscalService implements OnModuleInit {
     input: {
       items: Array<{ productId: number; quantity: number }>;
       discount: number;
-      paymentMethod: 'cash' | 'card' | 'mobile';
+      paymentMethod: PaymentKind | 'mixed';
       amountReceived?: number;
     },
   ): Promise<FiscalTicketSummary> {
@@ -239,18 +260,21 @@ export class FiscalService implements OnModuleInit {
         where: { companyId: scope.companyId, id: { in: productIds } },
       });
       const byId = new Map(products.map((product) => [product.id, product]));
+      const prices = await this.promotions.pricesAt(tx, scope.companyId, products, new Date());
       const items = input.items.map((item) => {
         const product = byId.get(item.productId);
         if (!product) throw new NotFoundException('Produit introuvable.');
+        assertQuantityFitsUnit(item.quantity, product.unit, product.name);
         return {
           productId: product.id,
           productName: product.name,
-          unitPrice: product.price,
+          unitPrice: prices.get(product.id)!.price,
           quantity: item.quantity,
+          unit: product.unit,
           taxRate: product.taxRate,
         };
       });
-      const subtotal = items.reduce((sum, item) => sum + toMillimes(item.unitPrice) * item.quantity, 0);
+      const subtotal = items.reduce((sum, item) => sum + lineTotalMillimes(toMillimes(item.unitPrice), item.quantity), 0);
       const discountMillimes = toMillimes(input.discount);
       if (discountMillimes > subtotal) {
         throw new BadRequestException('La remise ne peut pas dépasser le sous-total.');
@@ -336,11 +360,12 @@ export class FiscalService implements OnModuleInit {
     });
     if (!branch) throw new NotFoundException('Établissement introuvable pour le journal fiscal.');
 
-    const totals = computeFiscalTotals(
+    const totals = input.totals ?? computeFiscalTotals(
       sale.items.map((item) => ({
         productId: item.productId,
         name: item.productName,
         quantity: item.quantity,
+        unit: item.unit,
         unitPriceTtc: item.unitPrice,
         taxRate: item.taxRate,
       })),
@@ -381,10 +406,14 @@ export class FiscalService implements OnModuleInit {
       lines: totals.lines.map((line) => ({
         name: line.name,
         quantity: line.quantity,
+        ...(line.unit && line.unit !== 'piece' ? { unit: line.unit } : {}),
         taxRate: line.taxRate,
         unitPriceHtMillimes: line.unitPriceHtMillimes,
         unitPriceTtcMillimes: line.unitPriceTtcMillimes,
         netTtcMillimes: line.netTtcMillimes,
+        ...(line.grossTtcMillimes === lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity)
+          ? {}
+          : { grossTtcMillimes: line.grossTtcMillimes }),
       })),
       grossTtcMillimes: totals.grossTtcMillimes,
       discountMillimes: totals.discountMillimes,
@@ -397,6 +426,17 @@ export class FiscalService implements OnModuleInit {
         amountPaidMillimes:
           sale.amountReceived === null ? null : toMillimes(sale.amountReceived),
         changeMillimes: sale.change === null ? null : toMillimes(sale.change),
+        ...(sale.payments
+          ? {
+              parts: sale.payments.map((part) => ({
+                method: part.code,
+                label: part.label,
+                kind: part.kind,
+                amountMillimes: toMillimes(part.amount),
+                ...(part.reference ? { reference: part.reference } : {}),
+              })),
+            }
+          : {}),
       },
     };
     const hash = chainHash(sequenceRow.lastHash, payload);
@@ -477,6 +517,13 @@ export class FiscalService implements OnModuleInit {
       discount: payload.discountMillimes / 1000,
       amount: payload.totalTtcMillimes / 1000,
       paymentMethod: payload.payment.method ?? 'cash',
+      payments: payload.payment.parts?.map((part) => ({
+        code: part.method,
+        label: part.label,
+        kind: part.kind as PaymentPart['kind'],
+        amount: part.amountMillimes / 1000,
+        ...(part.reference ? { reference: part.reference } : {}),
+      })),
       amountReceived:
         payload.payment.amountPaidMillimes === null ? null : payload.payment.amountPaidMillimes / 1000,
       change: payload.payment.changeMillimes === null ? null : payload.payment.changeMillimes / 1000,
@@ -486,8 +533,31 @@ export class FiscalService implements OnModuleInit {
         productName: line.name,
         unitPrice: line.unitPriceTtcMillimes / 1000,
         quantity: line.quantity,
+        unit: line.unit,
         taxRate: line.taxRate,
       })),
+    };
+  }
+
+  /** Une copie reprend les montants de l'original sans les recalculer. */
+  private totalsFromPayload(payload: FiscalTicketPayload): FiscalTotals {
+    return {
+      lines: payload.lines.map((line) => {
+        const grossTtcMillimes =
+          line.grossTtcMillimes ?? lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity);
+        return {
+          ...line,
+          productId: null,
+          grossTtcMillimes,
+          discountMillimes: grossTtcMillimes - line.netTtcMillimes,
+        };
+      }),
+      grossTtcMillimes: payload.grossTtcMillimes,
+      discountMillimes: payload.discountMillimes,
+      totalTtcMillimes: payload.totalTtcMillimes,
+      totalHtMillimes: payload.totalHtMillimes,
+      totalTaxMillimes: payload.totalTaxMillimes,
+      taxBreakdown: payload.taxBreakdown,
     };
   }
 
@@ -647,6 +717,7 @@ export class FiscalService implements OnModuleInit {
         | 'taxBreakdown'
         | 'paymentMethod'
         | 'userId'
+        | 'payload'
       >
     >,
     userNames: Map<string, string> = new Map(),
@@ -673,7 +744,7 @@ export class FiscalService implements OnModuleInit {
       return entry;
     };
     const taxes = new Map<number, TaxBreakdownEntry>();
-    const payments = new Map<string, { method: string; salesMillimes: number; refundsMillimes: number; netMillimes: number }>();
+    const payments = new Map<string, { method: string; label?: string; salesMillimes: number; refundsMillimes: number; netMillimes: number }>();
     let saleCount = 0;
     let refundCount = 0;
     let copyCount = 0;
@@ -708,15 +779,22 @@ export class FiscalService implements OnModuleInit {
         user.refundsMillimes += record.totalTtcMillimes;
       }
       user.netMillimes = user.salesMillimes - user.refundsMillimes;
-      const userMethod = record.paymentMethod ?? 'unknown';
-      user.payments[userMethod] = (user.payments[userMethod] ?? 0) + sign * record.totalTtcMillimes;
       mergeTaxBreakdowns(taxes, record.taxBreakdown as unknown as TaxBreakdownEntry[], sign);
-      const method = record.paymentMethod ?? 'unknown';
-      const payment = payments.get(method) ?? { method, salesMillimes: 0, refundsMillimes: 0, netMillimes: 0 };
-      if (sign === 1) payment.salesMillimes += record.totalTtcMillimes;
-      else payment.refundsMillimes += record.totalTtcMillimes;
-      payment.netMillimes = payment.salesMillimes - payment.refundsMillimes;
-      payments.set(method, payment);
+      for (const part of this.paymentParts(record)) {
+        const amount = part.amountMillimes;
+        user.payments[part.method] = (user.payments[part.method] ?? 0) + sign * amount;
+        const payment = payments.get(part.method) ?? {
+          method: part.method,
+          salesMillimes: 0,
+          refundsMillimes: 0,
+          netMillimes: 0,
+        };
+        if (part.label) payment.label = part.label;
+        if (sign === 1) payment.salesMillimes += amount;
+        else payment.refundsMillimes += amount;
+        payment.netMillimes = payment.salesMillimes - payment.refundsMillimes;
+        payments.set(part.method, payment);
+      }
     }
     const taxBreakdown = [...taxes.values()].sort((left, right) => left.rate - right.rate);
     return {
@@ -737,6 +815,18 @@ export class FiscalService implements OnModuleInit {
       paymentBreakdown: [...payments.values()],
       userBreakdown: [...users.values()].sort((left, right) => left.name.localeCompare(right.name, 'fr')),
     };
+  }
+
+  /** Répartition d'un ticket par mode ; un ancien ticket est réglé en un seul mode. */
+  private paymentParts(
+    record: Pick<FiscalRecord, 'payload' | 'paymentMethod' | 'totalTtcMillimes'>,
+  ): Array<Pick<FiscalPaymentPart, 'method' | 'amountMillimes'> & { label?: string }> {
+    const { payment } = record.payload as unknown as FiscalTicketPayload;
+    return (
+      payment.parts ?? [
+        { method: record.paymentMethod ?? 'unknown', amountMillimes: record.totalTtcMillimes },
+      ]
+    );
   }
 
   /** Noms des utilisateurs du journal, figés dans les rapports. */
@@ -1023,6 +1113,14 @@ export class FiscalService implements OnModuleInit {
         const payload = record.payload as unknown as FiscalTicketPayload;
         if (payload.totalTtcMillimes !== record.totalTtcMillimes) {
           anomalies.push({ kind: 'altered_totals', sequence: record.sequence, detail: 'Totaux incohérents.' });
+        }
+        const paid = this.paymentParts(record).reduce((sum, part) => sum + part.amountMillimes, 0);
+        if (paid !== record.totalTtcMillimes) {
+          anomalies.push({
+            kind: 'altered_payments',
+            sequence: record.sequence,
+            detail: 'La répartition des paiements ne correspond pas au total.',
+          });
         }
         previousHash = record.hash;
         expectedSequence = record.sequence + 1;

@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { BadRequestException } from '@nestjs/common';
 import { SaleEvent, SalePageEvent } from '@caisse/types';
 
-import { CreateSaleInput, SaleQuery, SalesRepository } from './sales.repository';
+import { CreateSaleInput, RefundInput, SaleQuery, SalesRepository } from './sales.repository';
 
 @Injectable()
 export class SalesService {
@@ -67,13 +67,20 @@ export class SalesService {
     companyId: string,
     branchId: string,
     actorUserId: string,
-    reason: string,
+    input: RefundInput,
     registerId: string,
   ): Promise<SaleEvent> {
-    const trimmedReason = reason.trim();
-    if (!trimmedReason) {
+    const reason = input.reason.trim();
+    if (!reason) {
       throw new BadRequestException('Le motif du remboursement est obligatoire.');
     }
-    return this.salesRepository.refund(id, companyId, branchId, actorUserId, trimmedReason, registerId);
+    return this.salesRepository.refund(
+      id,
+      companyId,
+      branchId,
+      actorUserId,
+      { ...input, reason },
+      registerId,
+    );
   }
 }

@@ -16,7 +16,7 @@ import { Badge, EmptyState, FilterChips } from '../../components/ui';
 import { useData } from '../../context/DataContext';
 import type { ProductsStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { formatTND, isLowStock } from '../../utils/format';
+import { formatQty, formatTND, isLowStock } from '../../utils/format';
 import { getProductImageUrl } from '../../../lib/api';
 
 type Nav = NativeStackNavigationProp<ProductsStackParamList, 'ProductsList'>;
@@ -174,7 +174,7 @@ export default function ProductsListScreen() {
                     <View
                       style={{ marginTop: 6, flexDirection: 'row', gap: 8, alignItems: 'center' }}
                     >
-                      <Text style={{ color: colors.textSecondary }}>Stock : {item.stock}</Text>
+                      <Text style={{ color: colors.textSecondary }}>Stock : {formatQty(item.stock, item.unit)}</Text>
                       {item.stock <= 0 ? (
                         <Badge label="Rupture" kind="danger" />
                       ) : isLowStock(item.stock, item.lowStockThreshold) ? (

@@ -1,9 +1,12 @@
+import { PAYMENT_KIND_LABELS } from '@caisse/types';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
-import { createFiscalCopy, getSalesPage, refundSale, Sale } from '../lib/api';
+import { ReturnDialog } from '../components/ReturnDialog';
+import { createFiscalCopy, getSalesPage, Sale } from '../lib/api';
+import { formatQuantity } from '../lib/quantity';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -42,6 +45,7 @@ export function SalesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refundError, setRefundError] = useState('');
+  const [returning, setReturning] = useState<Sale | null>(null);
   const navigate = useNavigate();
 
   const printCopy = async (recordId: string) => {
@@ -93,23 +97,6 @@ export function SalesPage() {
   }, [loadSales]);
 
   const canRefund = workspace.user.roles.some((role) => ['manager', 'owner'].includes(role));
-
-  const handleRefund = async (sale: Sale) => {
-    const reason = window.prompt('Motif obligatoire du remboursement intégral :')?.trim();
-    if (!reason) return;
-    if (!window.confirm(`Confirmer le remboursement de ${money.format(sale.amount)} ?`)) return;
-    setRefundError('');
-    try {
-      await refundSale(token, sale.id, reason);
-      await loadSales();
-    } catch (refundFailure) {
-      setRefundError(
-        refundFailure instanceof Error
-          ? refundFailure.message
-          : 'Impossible d’enregistrer le remboursement.',
-      );
-    }
-  };
 
   return (
     <BackofficeLayout>
@@ -184,9 +171,11 @@ export function SalesPage() {
               }}
             >
               <option value="">Tous les paiements</option>
-              <option value="cash">Espèces</option>
-              <option value="card">Carte</option>
-              <option value="mobile">Mobile</option>
+              {Object.entries(PAYMENT_KIND_LABELS).map(([kind, label]) => (
+                <option key={kind} value={kind}>
+                  {label}
+                </option>
+              ))}
             </select>
             <select
               aria-label="Statut"
@@ -250,20 +239,42 @@ export function SalesPage() {
                       <td>
                         <span className={`status-pill status-${sale.status}`}>
                           {sale.status === 'completed'
-                            ? 'Terminée'
+                            ? sale.refundedAmount
+                              ? 'Retour partiel'
+                              : 'Terminée'
                             : sale.status === 'cancelled'
                               ? sale.refund
                                 ? 'Remboursée'
                                 : 'Annulée'
                               : 'En attente'}
                         </span>
-                        {canRefund && sale.status === 'completed' ? (
+                        {canRefund && sale.status === 'completed' && !sale.refund ? (
                           <button
                             type="button"
                             className="text-button"
-                            onClick={() => void handleRefund(sale)}
+                            onClick={() => setReturning(sale)}
                           >
-                            Rembourser
+                            Retour
+                          </button>
+                        ) : null}
+                        {canRefund && sale.status === 'completed' && sale.fiscalTickets?.[0] ? (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() =>
+                              navigate('/selling', {
+                                state: {
+                                  ticket: {
+                                    saleId: sale.id,
+                                    number: sale.fiscalTickets![0]!.ticketNumber,
+                                    amount: sale.amount,
+                                    customerId: sale.customerId ?? null,
+                                  },
+                                },
+                              })
+                            }
+                          >
+                            Facturer
                           </button>
                         ) : null}
                       </td>
@@ -275,8 +286,14 @@ export function SalesPage() {
                           <ul>
                             {sale.items.map((item, index) => (
                               <li key={`${sale.id}-${index}`}>
-                                {item.quantity} × {item.productName} —{' '}
+                                {formatQuantity(item.quantity, item.unit)} × {item.productName} —{' '}
                                 {money.format(item.lineTotal)}
+                                {item.promotionName && item.listPrice !== undefined
+                                  ? ` · promotion « ${item.promotionName} » (au lieu de ${money.format(item.listPrice)})`
+                                  : ''}
+                                {item.returnedQuantity
+                                  ? ` · retourné : ${formatQuantity(item.returnedQuantity, item.unit)}`
+                                  : ''}
                               </li>
                             ))}
                           </ul>
@@ -284,9 +301,26 @@ export function SalesPage() {
                             Sous-total {money.format(sale.subtotal)} · Remise{' '}
                             {money.format(sale.discount)} · Total {money.format(sale.amount)}
                           </p>
-                          {sale.refund ? (
-                            <p>Motif du remboursement : {sale.refund.reason}</p>
+                          {sale.payments?.length ? (
+                            <p>
+                              Payé :{' '}
+                              {sale.payments
+                                .map(
+                                  (part) =>
+                                    `${part.label} ${money.format(part.amount)}${part.reference ? ` (réf. ${part.reference})` : ''}`,
+                                )
+                                .join(' + ')}
+                            </p>
                           ) : null}
+                          {sale.refunds?.map((refund) => (
+                            <p key={refund.id}>
+                              Retour du {formatDate(refund.createdAt)} : {money.format(refund.amount)}
+                              {refund.payments.length
+                                ? ` rendus en ${refund.payments.map((part) => part.label).join(' + ')}`
+                                : ''}{' '}
+                              · {refund.reason}
+                            </p>
+                          ))}
                           {sale.fiscalTickets?.length ? (
                             <div className="fiscal-ticket-links">
                               {sale.fiscalTickets.map((ticket) => (
@@ -353,6 +387,16 @@ export function SalesPage() {
           </div>
         ) : null}
       </section>
+      {returning ? (
+        <ReturnDialog
+          sale={returning}
+          onClose={() => setReturning(null)}
+          onDone={() => {
+            setReturning(null);
+            void loadSales();
+          }}
+        />
+      ) : null}
     </BackofficeLayout>
   );
 }

@@ -11,6 +11,7 @@ export type MainTabParamList = {
   Backoffice: undefined;
   ProductsStack: undefined;
   SalesStack: undefined;
+  Orders: undefined;
   Reports: undefined;
   ClientsStack: undefined;
   Settings: undefined;

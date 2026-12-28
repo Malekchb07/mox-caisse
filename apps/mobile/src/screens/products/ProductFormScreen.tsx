@@ -17,17 +17,25 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
+import { STOCK_MOVEMENT_LABELS } from '@caisse/types';
 import { Chip } from '../../components/ui';
 import { useData } from '../../context/DataContext';
 import { useWorkspace } from '../../context/AuthContext';
 import type { ProductsStackParamList } from '../../navigation/types';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import type { Product } from '../../types';
+import type { Product, ProductUnit } from '../../types';
 import { getProductImageUrl } from '../../../lib/api';
-import { parseDecimal } from '../../utils/format';
+import { isMeasured, parseDecimal, round3 } from '../../utils/format';
 
 type Nav = NativeStackNavigationProp<ProductsStackParamList, 'ProductForm'>;
 type Rte = RouteProp<ProductsStackParamList, 'ProductForm'>;
+
+const UNIT_CHOICES: Array<{ value: ProductUnit; label: string }> = [
+  { value: 'piece', label: 'À la pièce' },
+  { value: 'kg', label: 'Au kilo' },
+  { value: 'litre', label: 'Au litre' },
+  { value: 'metre', label: 'Au mètre' },
+];
 
 export default function ProductFormScreen() {
   const navigation = useNavigation<Nav>();
@@ -58,6 +66,7 @@ export default function ProductFormScreen() {
     String(editingProduct?.lowStockThreshold ?? 5),
   );
   const [taxRate, setTaxRate] = useState<number>(editingProduct?.taxRate ?? 19);
+  const [unit, setUnit] = useState<ProductUnit>(editingProduct?.unit ?? 'piece');
   const [stockEntry, setStockEntry] = useState('');
   const [stockNote, setStockNote] = useState('');
   const [stockMovements, setStockMovements] = useState<
@@ -158,31 +167,39 @@ export default function ProductFormScreen() {
       return;
     }
 
+    const parseQuantity = (value: string) => Number(value.trim().replace(',', '.'));
+    const isValidQuantity = (value: number) =>
+      isMeasured(unit)
+        ? Number.isFinite(value) && round3(value) === value
+        : Number.isInteger(value);
+    const quantityHint = isMeasured(unit)
+      ? 'Saisissez une quantité positive, avec 3 décimales au plus.'
+      : 'Un article vendu à la pièce a une quantité entière et positive.';
     let parsedStock: number | undefined;
     if (stock.trim()) {
-      parsedStock = Number(stock);
-      if (!Number.isInteger(parsedStock) || parsedStock < 0) {
-        Alert.alert('Stock invalide', 'Le stock doit être un entier positif ou nul.');
+      parsedStock = parseQuantity(stock);
+      if (!isValidQuantity(parsedStock) || parsedStock < 0) {
+        Alert.alert('Stock invalide', quantityHint);
         return;
       }
     }
-    const parsedThreshold = Number(lowStockThreshold);
-    if (!Number.isInteger(parsedThreshold) || parsedThreshold < 0) {
-      Alert.alert('Seuil invalide', 'Le seuil d’alerte doit être un entier positif ou nul.');
+    const parsedThreshold = parseQuantity(lowStockThreshold);
+    if (!isValidQuantity(parsedThreshold) || parsedThreshold < 0) {
+      Alert.alert('Seuil invalide', quantityHint);
       return;
     }
 
     const hasStockCorrection =
       !!productToUpdate && (parsedStock ?? null) !== (productToUpdate.stock ?? null);
-    const parsedEntry = stockEntry.trim() ? Number(stockEntry) : 0;
-    if (stockEntry.trim() && (!Number.isInteger(parsedEntry) || parsedEntry <= 0)) {
-      Alert.alert('Entrée invalide', 'La quantité ajoutée doit être un entier supérieur à zéro.');
+    const parsedEntry = stockEntry.trim() ? parseQuantity(stockEntry) : 0;
+    if (stockEntry.trim() && (!isValidQuantity(parsedEntry) || parsedEntry <= 0)) {
+      Alert.alert('Entrée invalide', quantityHint);
       return;
     }
     if (hasStockCorrection && typeof parsedStock !== 'number') {
       Alert.alert(
         'Stock invalide',
-        'Le suivi du stock ne peut pas être désactivé ici. Saisissez une quantité entière.',
+        'Le suivi du stock ne peut pas être désactivé ici. Saisissez une quantité.',
       );
       return;
     }
@@ -206,6 +223,7 @@ export default function ProductFormScreen() {
       category: category.trim() || undefined,
       lowStockThreshold: parsedThreshold,
       taxRate,
+      unit,
     };
 
     setIsSaving(true);
@@ -411,9 +429,20 @@ export default function ProductFormScreen() {
             placeholder="Stock actuel (vide = non suivi)"
             value={stock}
             onChangeText={setStock}
-            keyboardType="number-pad"
+            keyboardType="decimal-pad"
             editable={!editingProduct || canAdjustStock}
           />
+          <Text style={[s.subtitle, { marginBottom: 6 }]}>Vendu</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {UNIT_CHOICES.map((choice) => (
+              <Chip
+                key={choice.value}
+                label={choice.label}
+                active={unit === choice.value}
+                onPress={() => setUnit(choice.value)}
+              />
+            ))}
+          </View>
           <Text style={[s.subtitle, { marginBottom: 6 }]}>TVA incluse dans le prix</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             {[19, 13, 7, 0].map((rate) => (
@@ -430,7 +459,7 @@ export default function ProductFormScreen() {
             placeholder="Seuil d’alerte stock (par défaut : 5)"
             value={lowStockThreshold}
             onChangeText={setLowStockThreshold}
-            keyboardType="number-pad"
+            keyboardType="decimal-pad"
           />
           {editingProduct && canAdjustStock ? (
             <TextInput
@@ -438,7 +467,7 @@ export default function ProductFormScreen() {
               placeholder="Quantité à ajouter au stock (entrée)"
               value={stockEntry}
               onChangeText={setStockEntry}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
             />
           ) : null}
           {editingProduct && canAdjustStock ? (
@@ -462,14 +491,8 @@ export default function ProductFormScreen() {
                 stockMovements.map((movement) => (
                   <Text key={movement.id} style={{ color: colors.textSecondary, marginTop: 6 }}>
                     {new Date(movement.createdAt).toLocaleString('fr-FR')} ·{' '}
-                    {movement.reason === 'sale'
-                      ? 'Vente'
-                      : movement.reason === 'entry'
-                        ? 'Entrée'
-                        : movement.reason === 'correction'
-                          ? 'Correction'
-                          : 'Retour'}{' '}
-                    · {movement.quantityDelta > 0 ? '+' : ''}
+                    {STOCK_MOVEMENT_LABELS[movement.reason]} ·{' '}
+                    {movement.quantityDelta > 0 ? '+' : ''}
                     {movement.quantityDelta}
                     {movement.note ? ` · ${movement.note}` : ''}
                   </Text>

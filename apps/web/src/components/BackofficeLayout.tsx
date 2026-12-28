@@ -49,9 +49,19 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
               <span>▤</span> Produits
             </NavLink>
           ) : null}
+          {workspace.user.roles.some((role) => role === 'owner' || role === 'manager') ? (
+            <NavLink to="/stock" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>▦</span> Stock & dépôts
+            </NavLink>
+          ) : null}
           {workspace.modules.includes('sales.history') ? (
             <NavLink to="/sales" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span>↗</span> Ventes
+            </NavLink>
+          ) : null}
+          {workspace.user.roles.some((role) => role !== 'kitchen') ? (
+            <NavLink to="/orders" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>⇄</span> Commandes
             </NavLink>
           ) : null}
           {workspace.user.roles.some((role) => role === 'owner' || role === 'manager') ? (
@@ -61,7 +71,32 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
           ) : null}
           {workspace.user.roles.some((role) => role === 'owner' || role === 'manager') ? (
             <NavLink to="/operations" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span>▥</span> Caisse & achats
+              <span>▥</span> Tiroir & coffre
+            </NavLink>
+          ) : null}
+          {workspace.user.roles.some(
+            (role) => role === 'owner' || role === 'manager' || role === 'accountant',
+          ) ? (
+            <>
+              <NavLink to="/selling" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>⇧</span> Clients & factures
+              </NavLink>
+              <NavLink to="/loyalty" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>★</span> Fidélité
+              </NavLink>
+              <NavLink to="/purchases" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>⇩</span> Achats & fournisseurs
+              </NavLink>
+            </>
+          ) : null}
+          {workspace.user.roles.some((role) => role === 'owner' || role === 'manager') ? (
+            <NavLink to="/pos-settings" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>◧</span> Réglages de caisse
+            </NavLink>
+          ) : null}
+          {workspace.modules.includes('reports') ? (
+            <NavLink to="/reports" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>▧</span> Rapports
             </NavLink>
           ) : null}
           {workspace.user.roles.some(
@@ -69,6 +104,13 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
           ) ? (
             <NavLink to="/fiscal" className={({ isActive }) => (isActive ? 'active' : '')}>
               <span>§</span> Conformité fiscale
+            </NavLink>
+          ) : null}
+          {workspace.user.roles.some(
+            (role) => role === 'owner' || role === 'manager' || role === 'accountant',
+          ) ? (
+            <NavLink to="/exploitation" className={({ isActive }) => (isActive ? 'active' : '')}>
+              <span>◉</span> Exploitation
             </NavLink>
           ) : null}
           {workspace.modules.includes('pos.floor') ? (

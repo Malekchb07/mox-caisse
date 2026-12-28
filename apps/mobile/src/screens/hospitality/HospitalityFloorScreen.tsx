@@ -11,15 +11,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BUSINESS_TYPE_LABELS } from '@caisse/types';
 
 import ReceiptModal from '../../components/ReceiptModal';
-import { Badge, Chip, FilterChips, Line, QtyStepper } from '../../components/ui';
+import { PaymentPanel, usePayment } from '../../components/PaymentPanel';
+import { Badge, FilterChips, Line, QtyStepper } from '../../components/ui';
 import { useWorkspace } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { useSettingsStore } from '../../state/settingsStore';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import type { PaymentMethod, Product, SaleRecord } from '../../types';
-import { formatTND, round3 } from '../../utils/format';
-
-const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
+import type { Product, SaleRecord } from '../../types';
+import {
+  formatTND,
+  round3,
+  sellingPrice,
+} from '../../utils/format';
 
 type OrderLine = {
   id: string;
@@ -45,7 +48,6 @@ export default function HospitalityFloorScreen() {
   } = useData();
 
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [method, setMethod] = useState<PaymentMethod>('Cash');
   const [category, setCategory] = useState('Tous');
   const [submitting, setSubmitting] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -65,6 +67,7 @@ export default function HospitalityFloorScreen() {
     [activeTable],
   );
   const total = useMemo(() => round3(lines.reduce((sum, l) => sum + l.price * l.qty, 0)), [lines]);
+  const payment = usePayment(total);
   const unsentCount = lines.reduce((sum, l) => sum + (l.qty - l.sent), 0);
 
   const categories = useMemo(
@@ -98,7 +101,11 @@ export default function HospitalityFloorScreen() {
     }
   };
 
-  const selectTable = (id: string) => setActiveId((current) => (current === id ? null : id));
+  const selectTable = (id: string) => {
+    // Le règlement saisi appartient à la table quittée.
+    payment.reset();
+    setActiveId((current) => (current === id ? null : id));
+  };
 
   const addToTicket = (product: Product) => {
     if (!activeTable) return;
@@ -111,7 +118,7 @@ export default function HospitalityFloorScreen() {
             id: `new-${product.id}`,
             productId: product.id,
             name: product.name,
-            price: product.price,
+            price: sellingPrice(product, new Date()),
             qty: 1,
             sent: 0,
           },
@@ -170,12 +177,16 @@ export default function HospitalityFloorScreen() {
     if (!activeTable?.activeOrder || !lines.length || submitting) return;
     setSubmitting(true);
     try {
-      const savedSale = await closeHospitalityOrder(
-        activeTable.activeOrder.id,
-        method === 'Cash' ? 'cash' : method === 'Carte' ? 'card' : 'mobile',
-      );
+      const savedSale = await closeHospitalityOrder(activeTable.activeOrder.id, {
+        payments: payment.parts.map(({ code, amount, reference }) => ({
+          code,
+          amount,
+          ...(reference ? { reference } : {}),
+        })),
+        amountReceived: payment.amountReceived,
+      });
       setActiveId(null);
-      setMethod('Cash');
+      payment.reset();
       setReceipt(savedSale);
     } catch (error) {
       Alert.alert(
@@ -199,6 +210,10 @@ export default function HospitalityFloorScreen() {
       );
       return;
     }
+    if (payment.error) {
+      Alert.alert('Paiement', payment.error);
+      return;
+    }
     if (unsentCount > 0) {
       Alert.alert(
         'Articles non envoyés',
@@ -210,7 +225,8 @@ export default function HospitalityFloorScreen() {
       );
       return;
     }
-    Alert.alert('Encaisser la table', `Encaisser ${formatTND(total)} (${method}) ?`, [
+    Alert.alert('Encaisser la table', 
+      `Encaisser ${formatTND(total)} (${payment.parts.map((part) => part.label).join(' + ')}) ?`, [
       { text: 'Annuler', style: 'cancel' },
       { text: 'Confirmer', onPress: doClose },
     ]);
@@ -326,7 +342,9 @@ export default function HospitalityFloorScreen() {
                   <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
                     {product.name}
                   </Text>
-                  <Text style={{ color: colors.textSecondary }}>{formatTND(product.price)}</Text>
+                  <Text style={{ color: colors.textSecondary }}>
+                    {formatTND(sellingPrice(product, new Date()))}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
@@ -380,11 +398,7 @@ export default function HospitalityFloorScreen() {
             {lines.length > 0 ? (
               <View style={[s.card, { marginTop: 16 }]}>
                 <Text style={s.sectionTitle}>Paiement</Text>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {paymentMethods.map((m) => (
-                    <Chip key={m} label={m} active={method === m} onPress={() => setMethod(m)} />
-                  ))}
-                </View>
+                <PaymentPanel payment={payment} />
               </View>
             ) : null}
 

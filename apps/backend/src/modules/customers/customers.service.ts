@@ -1,7 +1,9 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { fromMillimes } from '../fiscal/fiscal.math';
 import { PrismaService } from '../prisma/prisma.service';
+import { customerBalances } from '../selling/selling.common';
 import { CreateCustomerDto, UpdateCustomerDto } from './customers.dto';
 
 const customerSelect = {
@@ -9,19 +11,29 @@ const customerSelect = {
   name: true,
   phone: true,
   email: true,
+  creditLimit: true,
+  loyaltyCards: { select: { number: true } },
 } satisfies Prisma.ClientSelect;
 
 type CustomerRecord = Prisma.ClientGetPayload<{ select: typeof customerSelect }>;
-type CustomerResponse = CustomerRecord & { totalSpent: number; purchaseCount: number };
+type CustomerResponse = Omit<CustomerRecord, 'loyaltyCards'> & {
+  /** Cartes de fidélité : la caisse reconnaît le client hors ligne. */
+  cards: string[];
+  totalSpent: number;
+  purchaseCount: number;
+  /** Ce que le client doit ; la caisse le compare à son plafond, même hors ligne. */
+  balance: number;
+};
 
 @Injectable()
 export class CustomersService {
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll(companyId: string): Promise<CustomerResponse[]> {
+    const balances = await customerBalances(this.prisma, companyId);
     const [customers, sales] = await this.prisma.$transaction([
       this.prisma.client.findMany({
-        where: { companyId },
+        where: { companyId, isActive: true },
         select: customerSelect,
         orderBy: { name: 'asc' },
       }),
@@ -58,15 +70,17 @@ export class CustomersService {
       }),
     );
 
-    return customers.map((customer) => ({
+    return customers.map(({ loyaltyCards, ...customer }) => ({
       ...customer,
+      cards: loyaltyCards.map((card) => card.number),
       ...(totals.get(customer.id) ?? { totalSpent: 0, purchaseCount: 0 }),
+      balance: fromMillimes(balances.get(customer.id) ?? 0),
     }));
   }
 
   async create(companyId: string, payload: CreateCustomerDto): Promise<CustomerResponse> {
     try {
-      const customer = await this.prisma.client.create({
+      const { loyaltyCards: _none, ...customer } = await this.prisma.client.create({
         data: {
           companyId,
           name: payload.name.trim(),
@@ -75,7 +89,7 @@ export class CustomersService {
         },
         select: customerSelect,
       });
-      return { ...customer, totalSpent: 0, purchaseCount: 0 };
+      return { ...customer, cards: [], totalSpent: 0, purchaseCount: 0, balance: 0 };
     } catch (error) {
       this.throwForDuplicatePhone(error);
       throw error;
@@ -112,6 +126,18 @@ export class CustomersService {
 
   async remove(companyId: string, id: number): Promise<void> {
     await this.findById(companyId, id);
+    // Vérifié d'avance : PostgreSQL 18 et suivants donnent un code que Prisma 5 ne reconnaît pas.
+    const where = { customerId: id };
+    const used =
+      (await this.prisma.salesDocument.count({ where })) +
+      (await this.prisma.customerPayment.count({ where })) +
+      (await this.prisma.voucher.count({ where })) +
+      (await this.prisma.subscription.count({ where }));
+    if (used > 0) {
+      throw new ConflictException(
+        'Ce client a des pièces, des règlements, des bons ou des abonnements : désactivez-le au lieu de le supprimer.',
+      );
+    }
     await this.prisma.client.delete({ where: { id } });
   }
 
@@ -127,10 +153,15 @@ export class CustomersService {
       _sum: { amount: true },
       _count: { _all: true },
     });
+    const { loyaltyCards, ...record } = customer;
     return {
-      ...customer,
+      ...record,
+      cards: loyaltyCards.map((card) => card.number),
       totalSpent: this.roundTnd(totals._sum.amount ?? 0),
       purchaseCount: totals._count._all,
+      balance: fromMillimes(
+        (await customerBalances(this.prisma, companyId, id)).get(id) ?? 0,
+      ),
     };
   }
 

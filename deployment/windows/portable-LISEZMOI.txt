@@ -18,14 +18,20 @@ Aucun droit administrateur ni accès Internet n'est nécessaire.
 4. Le navigateur s'ouvre sur http://localhost:4173.
 
 Ensuite : raccourci « Caisse POS » sur le bureau pour démarrer, et menu
-Démarrer > Caisse POS pour arrêter ou désinstaller.
+Démarrer > Caisse POS pour arrêter, restaurer une sauvegarde ou désinstaller.
 
 Mettre à jour : relancer un CaissePOS-Setup.exe plus récent. Les données
-(ventes, journal fiscal) sont conservées.
+(ventes, journal fiscal) sont conservées. Une sauvegarde est faite avant, dans
+data\sauvegardes : copiez-la aussi sur un autre support.
 
 Emplacement : %LOCALAPPDATA%\CaissePOS
   data\postgres  base de données (journal fiscal : à sauvegarder, ne jamais supprimer)
+  data\sauvegardes  une sauvegarde par jour, et une avant chaque mise à jour
   data\logs      journaux en cas de problème
+
+Changer de PC : installer Caisse POS sur le nouveau PC, puis menu Démarrer >
+Caisse POS > Restaurer une sauvegarde, et choisir le fichier de votre clé USB.
+Les photos des articles ne sont pas dans la sauvegarde.
 
 Chaque PC installé a sa propre base et ses propres caisses : les ventes d'un PC
 ne sont pas visibles sur un autre. Une tablette Android du même Wi-Fi peut

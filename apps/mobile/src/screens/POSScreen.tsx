@@ -14,23 +14,45 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BUSINESS_TYPE_LABELS } from '@caisse/types';
+import {
+  activePromotion,
+  BUSINESS_TYPE_LABELS,
+  decodeScaleBarcode,
+  findScaleProduct,
+  isValidEan13,
+  scaleQuantity,
+  VOUCHER_PREFIX,
+  VOUCHER_STATE_LABELS,
+  type VoucherView,
+} from '@caisse/types';
 
 import ClientPickerModal from '../components/ClientPickerModal';
+import { LoyaltyPanel } from '../components/LoyaltyPanel';
+import { PaymentPanel, usePayment } from '../components/PaymentPanel';
 import ReceiptModal from '../components/ReceiptModal';
 import { Badge, Chip, EmptyState, FilterChips, Line, QtyStepper } from '../components/ui';
 import { useAuth, useWorkspace } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { colors, sharedStyles as s } from '../theme/styles';
-import type { CartItem, Client, PaymentMethod, Product, SaleRecord } from '../types';
-import { formatTND, isLowStock, isToday, parseDecimal, round3 } from '../utils/format';
-import { createTrainingTicket, deviceRegisterId, getProductImageUrl } from '../../lib/api';
+import type { CartItem, Client, Product, SaleRecord } from '../types';
+import {
+  formatQty,
+  formatTND,
+  isLowStock,
+  isMeasured,
+  isToday,
+  lineTotal,
+  parseDecimal,
+  round3,
+  saleNet,
+  sellingPrice,
+  UNIT_SYMBOLS,
+} from '../utils/format';
+import { createTrainingTicket, deviceRegisterId, getProductImageUrl, getVoucher } from '../../lib/api';
 import { printSaleReceipt } from '../printing/printReceipt';
+import { usePosConfigStore } from '../state/posConfigStore';
 import { useSettingsStore } from '../state/settingsStore';
 import { createSaleId } from '../utils/sales';
-
-const paymentMethods: PaymentMethod[] = ['Cash', 'Carte', 'Mobile'];
-const QUICK_CASH = [10, 20, 50, 100];
 
 export default function POSScreen() {
   const workspace = useWorkspace();
@@ -45,19 +67,21 @@ export default function POSScreen() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Tous');
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [method, setMethod] = useState<PaymentMethod>('Cash');
   const [client, setClient] = useState<Client | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [discountMode, setDiscountMode] = useState<'TND' | '%'>('TND');
   const [discountInput, setDiscountInput] = useState('');
-  const [received, setReceived] = useState('');
+  /** La remise vient de l'abonnement du client : elle part avec lui. */
+  const [memberDiscount, setMemberDiscount] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<SaleRecord | null>(null);
   const trainingMode = useSettingsStore((state) => state.trainingMode);
   const deviceRegister = useSettingsStore((state) => state.register);
   const registerLabel =
     deviceRegister && deviceRegister.branchId === workspace.branch.id ? deviceRegister.name : null;
+  const [weighing, setWeighing] = useState<Product | null>(null);
+  const [weightInput, setWeightInput] = useState('');
   const [clock, setClock] = useState(() => new Date());
   const searchRef = useRef<TextInput>(null);
 
@@ -106,10 +130,11 @@ export default function POSScreen() {
     [sales],
   );
   const pendingSales = useMemo(() => sales.filter((sale) => sale.synced === false).length, [sales]);
-  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.qty, 0), [cart]);
+  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + (isMeasured(item.unit) ? 1 : item.qty), 0),
+    [cart]);
   const subtotal = useMemo(
-    () => round3(cart.reduce((sum, item) => sum + item.price * item.qty, 0)),
-    [cart],
+    () => round3(cart.reduce((sum, item) => sum + lineTotal(sellingPrice(item, clock), item.qty), 0)),
+    [cart, clock],
   );
 
   const discount = useMemo(() => {
@@ -121,11 +146,47 @@ export default function POSScreen() {
   }, [discountInput, discountMode, subtotal]);
 
   const total = round3(Math.max(0, subtotal - discount));
-  const receivedValue = parseDecimal(received);
-  const hasReceived = method === 'Cash' && !Number.isNaN(receivedValue);
-  const change = hasReceived ? round3(receivedValue - total) : null;
+  const payment = usePayment(total, client);
+  const { quickKeys, scaleFormats, loyalty } = usePosConfigStore((state) => state.config);
+  const quickProducts = quickKeys.flatMap((key) => {
+    const product = products.find((candidate) => candidate.id === key.productId);
+    return product ? [{ key, product }] : [];
+  });
+
+  const openWeighing = (product: Product) => {
+    const inCart = cart.find((item) => item.id === product.id)?.qty;
+    setWeightInput(inCart ? String(inCart).replace('.', ',') : '');
+    setWeighing(product);
+  };
+
+  const weight = parseDecimal(weightInput);
+  const confirmWeight = () => {
+    if (!weighing) return;
+    const qty = round3(weight);
+    if (!(qty > 0)) {
+      Alert.alert('Quantité invalide', 'Saisissez une quantité supérieure à zéro.');
+      return;
+    }
+    if (typeof weighing.stock === 'number' && qty > weighing.stock) {
+      Alert.alert(
+        'Stock insuffisant',
+        `Il ne reste que ${formatQty(weighing.stock, weighing.unit)} de ${weighing.name}.`,
+      );
+      return;
+    }
+    setCart((current) =>
+      current.some((item) => item.id === weighing.id)
+        ? current.map((item) => (item.id === weighing.id ? { ...item, qty } : item))
+        : [...current, { ...weighing, qty }],
+    );
+    setWeighing(null);
+  };
 
   const addToCart = (product: Product) => {
+    if (isMeasured(product.unit)) {
+      openWeighing(product);
+      return;
+    }
     const inCart = cart.find((item) => item.id === product.id)?.qty ?? 0;
     if (typeof product.stock === 'number' && inCart >= product.stock) {
       Alert.alert('Stock insuffisant', `Il ne reste que ${product.stock} × ${product.name}.`);
@@ -157,22 +218,109 @@ export default function POSScreen() {
     );
   };
 
+  /** Étiquette de balance : la quantité vient du code, sans pesée à saisir. */
+  const addScaleLabel = (barcode: string): boolean => {
+    const scanned = decodeScaleBarcode(barcode, scaleFormats);
+    if (!scanned) return false;
+    const product = findScaleProduct(products, scanned);
+    if (!product) {
+      Alert.alert('Étiquette de balance', `Aucun article ne porte le code ${scanned.code}.`);
+      return true;
+    }
+    const qty = scaleQuantity(scanned, sellingPrice(product, new Date()));
+    if (!(qty > 0) || (!isMeasured(product.unit) && !Number.isInteger(qty))) {
+      Alert.alert(
+        'Étiquette de balance',
+        isMeasured(product.unit)
+          ? 'Cette étiquette ne porte aucune quantité.'
+          : `« ${product.name} » se vend à la pièce : choisissez l’unité « kg » dans sa fiche.`,
+      );
+      return true;
+    }
+    const nextQty = round3((cart.find((item) => item.id === product.id)?.qty ?? 0) + qty);
+    if (typeof product.stock === 'number' && nextQty > product.stock) {
+      Alert.alert(
+        'Stock insuffisant',
+        `Il ne reste que ${formatQty(product.stock, product.unit)} de ${product.name}.`,
+      );
+      return true;
+    }
+    setCart((current) =>
+      current.some((item) => item.id === product.id)
+        ? current.map((item) => (item.id === product.id ? { ...item, qty: nextQty } : item))
+        : [...current, { ...product, qty: nextQty }],
+    );
+    return true;
+  };
+
+  const chooseClient = (next: Client | null) => {
+    if (memberDiscount && next?.id !== client?.id) {
+      setDiscountInput('');
+      setMemberDiscount(false);
+    }
+    setClient(next);
+  };
+
+  const applyVoucher = (voucher: VoucherView) => {
+    if (voucher.state !== 'open') {
+      Alert.alert('Bon d’achat', `Ce bon n’est plus utilisable (${VOUCHER_STATE_LABELS[voucher.state].toLowerCase()}).`);
+    } else if (!(total > 0)) {
+      Alert.alert('Bon d’achat', 'Ajoutez d’abord les articles, puis présentez le bon.');
+    } else if (!payment.applyVoucher(voucher)) {
+      Alert.alert('Bon d’achat', 'Le mode « Bon d’achat » est désactivé dans les réglages de caisse.');
+    }
+  };
+
+  const scanVoucher = async (code: string) => {
+    try {
+      if (token) applyVoucher(await getVoucher(code, token));
+    } catch (error) {
+      Alert.alert('Bon d’achat', error instanceof Error ? error.message : 'Bon introuvable.');
+    }
+  };
+
+  /** Le bon est vérifié au moment de payer : deux caisses ne le dépensent pas deux fois. */
+  const checkVoucher = async (): Promise<string | null> => {
+    const part = payment.parts.find((candidate) => candidate.kind === 'store_credit');
+    if (!part || !token) return null;
+    try {
+      const voucher = await getVoucher(part.reference ?? '', token);
+      if (voucher.state !== 'open') {
+        return `Ce bon n’est plus utilisable (${VOUCHER_STATE_LABELS[voucher.state].toLowerCase()}).`;
+      }
+      return part.amount > voucher.balance
+        ? `Il ne reste que ${formatTND(voucher.balance)} sur ce bon.`
+        : null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Un bon demande une connexion au serveur.';
+    }
+  };
+
   const handleSearchSubmit = () => {
     const barcode = search.trim();
     if (!barcode) return;
     const match = products.find((product) => product.barcode === barcode);
+    const holder = clients.find((candidate) =>
+      candidate.cards?.includes(barcode.toUpperCase()),
+    );
     if (match) {
       addToCart(match);
       setSearch('');
-    }
+    } else if (holder) {
+      chooseClient(holder);
+      setSearch('');
+    } else if (barcode.startsWith(VOUCHER_PREFIX) && isValidEan13(barcode)) {
+      setSearch('');
+      void scanVoucher(barcode);
+    } else if (addScaleLabel(barcode)) setSearch('');
   };
 
   const resetSale = () => {
     setCart([]);
     setClient(null);
     setDiscountInput('');
-    setReceived('');
-    setMethod('Cash');
+    setMemberDiscount(false);
+    payment.reset();
   };
 
   const confirmClear = () => {
@@ -196,13 +344,30 @@ export default function POSScreen() {
 
   const validateSale = async () => {
     if (!cart.length || submitting) return;
-    if (hasReceived && change !== null && change < 0) {
-      Alert.alert('Montant insuffisant', `Il manque ${formatTND(Math.abs(change))}.`);
+    if (payment.error) {
+      Alert.alert('Paiement', payment.error);
+      return;
+    }
+    const now = new Date();
+    if (cart.some((item) => sellingPrice(item, now) !== sellingPrice(item, clock))) {
+      // Une promotion vient de commencer ou de finir : le client doit voir le nouveau total.
+      setClock(now);
+      Alert.alert('Prix mis à jour', 'Une promotion vient de changer. Vérifiez le total.');
+      return;
+    }
+
+    if (!client && cart.some((item) => loyalty.subscriptionProductIds.includes(item.id))) {
+      Alert.alert('Abonnement', 'Choisissez le client à qui vendre cet abonnement.');
       return;
     }
 
     setSubmitting(true);
-    const now = new Date();
+    const voucherProblem = trainingMode ? null : await checkVoucher();
+    if (voucherProblem) {
+      setSubmitting(false);
+      Alert.alert('Bon d’achat', voucherProblem);
+      return;
+    }
     const sale: SaleRecord = {
       id: createSaleId(),
       customer: client?.name ?? 'Client comptoir',
@@ -210,16 +375,17 @@ export default function POSScreen() {
       items: cart.map((item) => ({
         productId: item.id,
         name: item.name,
-        price: item.price,
+        price: sellingPrice(item, now),
         qty: item.qty,
+        unit: item.unit,
         taxRate: item.taxRate,
       })),
       subtotal,
       discount: discount || undefined,
       total,
-      paymentMethod: method,
-      amountReceived: hasReceived ? receivedValue : undefined,
-      change: hasReceived && change && change > 0 ? change : undefined,
+      payments: payment.parts,
+      amountReceived: payment.amountReceived,
+      change: payment.change || undefined,
       date: now.toISOString(),
       time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       status: 'completed',
@@ -234,8 +400,8 @@ export default function POSScreen() {
           {
             items: cart.map((item) => ({ productId: item.id, quantity: item.qty })),
             discount: discount || 0,
-            paymentMethod: method === 'Cash' ? 'cash' : method === 'Carte' ? 'card' : 'mobile',
-            amountReceived: hasReceived ? receivedValue : undefined,
+            paymentMethod: payment.parts.length > 1 ? 'mixed' : payment.parts[0]!.kind,
+            amountReceived: payment.parts.length > 1 ? undefined : payment.amountReceived,
           },
           token,
         );
@@ -362,17 +528,36 @@ export default function POSScreen() {
                   {item.name}
                 </Text>
                 <Text style={{ color: colors.textSecondary, marginTop: 3 }}>
-                  {formatTND(item.price)} / unité
+                  {formatTND(sellingPrice(item, clock))} / {UNIT_SYMBOLS[item.unit ?? 'piece']}
                 </Text>
               </View>
-              <QtyStepper
-                qty={item.qty}
-                onMinus={() => updateQty(item.id, -1)}
-                onPlus={() => updateQty(item.id, 1)}
-              />
+              {isMeasured(item.unit) ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={`Modifier la quantité de ${item.name}`}
+                  onPress={() => openWeighing(item)}
+                  style={{
+                    minHeight: 44,
+                    paddingHorizontal: 12,
+                    borderRadius: 22,
+                    backgroundColor: colors.border,
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
+                    {formatQty(item.qty, item.unit)}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <QtyStepper
+                  qty={item.qty}
+                  onMinus={() => updateQty(item.id, -1)}
+                  onPlus={() => updateQty(item.id, 1)}
+                />
+              )}
               <View style={{ width: 88, alignItems: 'flex-end' }}>
                 <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>
-                  {formatTND(item.price * item.qty)}
+                  {formatTND(lineTotal(sellingPrice(item, clock), item.qty))}
                 </Text>
                 <TouchableOpacity
                   accessibilityRole="button"
@@ -414,6 +599,19 @@ export default function POSScreen() {
               {client ? `👤  ${client.name}` : '👤  Client de passage · Choisir'}
             </Text>
           </TouchableOpacity>
+          {client ? (
+            <LoyaltyPanel
+              key={client.id}
+              client={client}
+              onVoucher={applyVoucher}
+              onDiscount={(rate) => {
+                if (discountInput) return;
+                setDiscountMode('%');
+                setDiscountInput(String(rate));
+                setMemberDiscount(true);
+              }}
+            />
+          ) : null}
         </View>
 
         <View style={{ marginTop: 14 }}>
@@ -434,7 +632,10 @@ export default function POSScreen() {
               }}
               placeholder="0"
               value={discountInput}
-              onChangeText={setDiscountInput}
+              onChangeText={(value) => {
+                setDiscountInput(value);
+                setMemberDiscount(false);
+              }}
               keyboardType="decimal-pad"
             />
             <Chip
@@ -455,48 +656,7 @@ export default function POSScreen() {
           <Text style={{ color: colors.textPrimary, fontWeight: '800', marginBottom: 8 }}>
             Paiement
           </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {paymentMethods.map((paymentMethod) => (
-              <Chip
-                key={paymentMethod}
-                label={paymentMethod === 'Mobile' ? 'Mobile Money' : paymentMethod}
-                active={method === paymentMethod}
-                onPress={() => setMethod(paymentMethod)}
-              />
-            ))}
-          </View>
-          {method === 'Cash' ? (
-            <View style={{ marginTop: 10 }}>
-              <TextInput
-                accessibilityLabel="Montant reçu en espèces"
-                style={{
-                  minHeight: 48,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  borderRadius: 12,
-                  paddingHorizontal: 12,
-                  color: colors.textPrimary,
-                }}
-                placeholder="Montant reçu (optionnel)"
-                value={received}
-                onChangeText={setReceived}
-                keyboardType="decimal-pad"
-              />
-              <FilterChips
-                options={['Exact', ...QUICK_CASH.map(String)]}
-                value=""
-                onChange={(value) => setReceived(value === 'Exact' ? total.toFixed(3) : value)}
-              />
-              {change !== null ? (
-                <Line
-                  label={change >= 0 ? 'Monnaie à rendre' : 'Montant manquant'}
-                  value={formatTND(Math.abs(change))}
-                  bold
-                  color={change >= 0 ? '#15803d' : colors.danger}
-                />
-              ) : null}
-            </View>
-          ) : null}
+          <PaymentPanel payment={payment} />
         </View>
       </ScrollView>
 
@@ -656,7 +816,7 @@ export default function POSScreen() {
             <Text
               style={{ color: colors.textPrimary, fontSize: 16, fontWeight: '800', marginTop: 2 }}
             >
-              {formatTND(todaySales.reduce((sum, sale) => sum + sale.total, 0))}
+              {formatTND(todaySales.reduce((sum, sale) => sum + saleNet(sale), 0))}
             </Text>
           </View>
         </View>
@@ -732,6 +892,36 @@ export default function POSScreen() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {quickProducts.length && category === 'Tous' && !search ? (
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 5 }}>
+                {quickProducts.map(({ key, product }) => {
+                  const outOfStock = typeof product.stock === 'number' && product.stock <= 0;
+                  return (
+                    <TouchableOpacity
+                      key={product.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Touche directe ${key.label ?? product.name}`}
+                      disabled={outOfStock}
+                      onPress={() => addToCart(product)}
+                      style={{
+                        minHeight: 48,
+                        borderRadius: 12,
+                        paddingHorizontal: 14,
+                        justifyContent: 'center',
+                        backgroundColor: '#fff',
+                        borderWidth: 2,
+                        borderColor: key.color ?? colors.primary,
+                        opacity: outOfStock ? 0.5 : 1,
+                      }}
+                    >
+                      <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>
+                        {key.label ?? product.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : null}
             {filteredProducts.length === 0 ? (
               <EmptyState text="Aucun produit trouvé. Essayez un autre nom ou code-barres." />
             ) : (
@@ -740,6 +930,7 @@ export default function POSScreen() {
                   {row.map((product) => {
                     const outOfStock = typeof product.stock === 'number' && product.stock <= 0;
                     const lowStock = isLowStock(product.stock, product.lowStockThreshold);
+                    const promotion = activePromotion(product, clock);
                     const imageUri = getProductImageUrl(product.imageUrl);
                     return (
                       <View
@@ -748,7 +939,7 @@ export default function POSScreen() {
                       >
                         <TouchableOpacity
                           accessibilityRole="button"
-                          accessibilityLabel={`Ajouter ${product.name}, ${formatTND(product.price)}${outOfStock ? ', épuisé' : ''}`}
+                          accessibilityLabel={`Ajouter ${product.name}, ${formatTND(sellingPrice(product, clock))}${outOfStock ? ', épuisé' : ''}`}
                           disabled={outOfStock}
                           onPress={() => addToCart(product)}
                           style={{
@@ -812,17 +1003,25 @@ export default function POSScreen() {
                               marginTop: 4,
                             }}
                           >
-                            {formatTND(product.price)}
+                            {formatTND(sellingPrice(product, clock))}
                           </Text>
+                          {promotion ? (
+                            <Text style={{ color: colors.danger, fontSize: 12 }} numberOfLines={1}>
+                              <Text style={{ textDecorationLine: 'line-through' }}>
+                                {formatTND(product.price)}
+                              </Text>{' '}
+                              {promotion.name}
+                            </Text>
+                          ) : null}
                           <View style={{ marginTop: 7 }}>
                             {outOfStock ? (
                               <Badge label="Épuisé" kind="danger" />
                             ) : typeof product.stock !== 'number' ? (
                               <Badge label="Stock non suivi" />
                             ) : lowStock ? (
-                              <Badge label={`Stock faible (${product.stock})`} kind="warning" />
+                              <Badge label={`Stock faible (${formatQty(product.stock, product.unit)})`} kind="warning" />
                             ) : (
-                              <Badge label={`En stock (${product.stock})`} kind="success" />
+                              <Badge label={`En stock (${formatQty(product.stock, product.unit)})`} kind="success" />
                             )}
                           </View>
                         </TouchableOpacity>
@@ -897,10 +1096,79 @@ export default function POSScreen() {
         clients={clients}
         onClose={() => setPickerOpen(false)}
         onSelect={(selectedClient) => {
-          setClient(selectedClient);
+          chooseClient(selectedClient);
           setPickerOpen(false);
         }}
       />
+      <Modal
+        visible={weighing !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWeighing(null)}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 20,
+            backgroundColor: 'rgba(15, 23, 42, 0.5)',
+          }}
+        >
+          <View style={[s.card, { width: '100%', maxWidth: 380 }]}>
+            <Text style={s.sectionTitle}>{weighing?.name}</Text>
+            <Text style={{ color: colors.textSecondary, marginBottom: 10 }}>
+              {formatTND(weighing ? sellingPrice(weighing, clock) : 0)} / {UNIT_SYMBOLS[weighing?.unit ?? 'piece']}
+              {typeof weighing?.stock === 'number'
+                ? ` · ${formatQty(weighing.stock, weighing.unit)} en stock`
+                : ''}
+            </Text>
+            <TextInput
+              style={[s.input, { fontSize: 24, fontWeight: '700' }]}
+              placeholder={`Quantité en ${UNIT_SYMBOLS[weighing?.unit ?? 'piece']} (ex. 0,350)`}
+              accessibilityLabel="Quantité pesée ou mesurée"
+              value={weightInput}
+              onChangeText={setWeightInput}
+              onSubmitEditing={confirmWeight}
+              keyboardType="decimal-pad"
+              autoFocus
+            />
+            <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: '800' }}>
+              {formatTND(weight > 0 ? lineTotal(weighing ? sellingPrice(weighing, clock) : 0, round3(weight)) : 0)}
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={() => setWeighing(null)}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.border,
+                }}
+              >
+                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>Annuler</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={confirmWeight}
+                style={{
+                  flex: 1,
+                  minHeight: 48,
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.primary,
+                }}
+              >
+                <Text style={{ color: '#fff', fontWeight: '800' }}>Valider</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <ReceiptModal
         sale={lastSale}
         companyName={workspace.company.name}

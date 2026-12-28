@@ -1,61 +1,49 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { Prisma, StockMovementReason } from '@prisma/client';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { AdjustStockDto } from './inventory.dto';
-
-const productSelect = {
-  id: true,
-  name: true,
-  price: true,
-  barcode: true,
-  category: true,
-  stock: true,
-  lowStockThreshold: true,
-  imageUrl: true,
-} satisfies Prisma.ProductSelect;
+import { canSeeCosts, ProductsService, ProductViewer } from '../products/products.service';
+import { assertQuantityFitsUnit, roundQuantity } from '../stock/quantity';
+import { StockService } from '../stock/stock.service';
+import { AdjustStockDto, StockMovementQueryDto } from './inventory.dto';
 
 const movementInclude = {
-  user: {
-    select: {
-      firstName: true,
-      lastName: true,
-      email: true,
-    },
-  },
+  user: { select: { firstName: true, lastName: true, email: true } },
+  warehouse: { select: { id: true, name: true } },
 } satisfies Prisma.StockMovementInclude;
 
 @Injectable()
 export class InventoryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly products: ProductsService,
+    private readonly stock: StockService,
+  ) {}
 
-  async findAlerts(companyId: string) {
-    const products = await this.prisma.product.findMany({
-      where: { companyId, stock: { not: null } },
-      select: productSelect,
-      orderBy: { stock: 'asc' },
-    });
-    return products.filter(
-      (product) => product.stock !== null && product.stock <= product.lowStockThreshold,
-    );
+  findAlerts(viewer: ProductViewer) {
+    return this.products.findAlerts(viewer);
   }
 
-  findMovements(companyId: string, productId?: number) {
-    return this.prisma.stockMovement.findMany({
-      where: { companyId, ...(productId === undefined ? {} : { productId }) },
+  async findMovements(viewer: ProductViewer, query: StockMovementQueryDto) {
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        companyId: viewer.companyId,
+        productId: query.productId,
+        warehouseId: query.warehouseId,
+      },
       include: movementInclude,
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+    return movements.map(({ unitCost, ...movement }) =>
+      canSeeCosts(viewer) ? { ...movement, unitCost } : movement,
+    );
   }
 
-  async adjustStock(companyId: string, userId: string, productId: number, input: AdjustStockDto) {
-    if (input.expectedStock === undefined) {
+  /** Entrée ou correction rapide, dans le dépôt de vente de l'utilisateur. */
+  async adjustStock(viewer: ProductViewer, productId: number, input: AdjustStockDto) {
+    const { expectedStock } = input;
+    if (expectedStock === undefined) {
       throw new BadRequestException(
         'Le stock affiché est requis pour éviter un écrasement concurrent.',
       );
@@ -67,51 +55,25 @@ export class InventoryService {
     if (input.reason === 'correction' && !note) {
       throw new BadRequestException('Une justification est obligatoire pour une correction.');
     }
+    const product = await this.products.findOne(viewer, productId);
+    assertQuantityFitsUnit(input.quantity, product.unit, product.name);
 
-    return this.prisma.$transaction(async (tx) => {
-      const product = await tx.product.findFirst({
-        where: { id: productId, companyId },
-        select: productSelect,
-      });
-      if (!product) throw new NotFoundException('Produit introuvable.');
-      if (product.stock !== input.expectedStock) {
-        throw new ConflictException(
-          'Le stock a changé depuis son affichage. Rechargez le produit avant de le corriger.',
-        );
-      }
-
-      const currentStock = product.stock ?? 0;
-      const nextStock = input.reason === 'entry' ? currentStock + input.quantity : input.quantity;
-      const quantityDelta = nextStock - currentStock;
-      const updated = await tx.product.updateMany({
-        where: { id: productId, companyId, stock: product.stock },
-        data: { stock: nextStock },
-      });
-      if (updated.count !== 1) {
-        throw new ConflictException(
-          'Le stock a changé pendant la correction. Rechargez le produit puis réessayez.',
-        );
-      }
-
-      await tx.stockMovement.create({
-        data: {
-          companyId,
-          productId,
-          productName: product.name,
-          quantityDelta,
-          reason:
-            input.reason === 'entry' ? StockMovementReason.entry : StockMovementReason.correction,
-          note,
-          userId,
-        },
-      });
-
-      const saved = await tx.product.findUnique({
-        where: { id: productId },
-        select: productSelect,
-      });
-      if (!saved) throw new NotFoundException('Produit introuvable après la mise à jour.');
-      return saved;
-    });
+    await this.prisma.$transaction(async (tx) =>
+      this.stock.move(tx, {
+        companyId: viewer.companyId,
+        warehouseId: await this.stock.ensureMainWarehouse(tx, viewer.companyId, viewer.branchId),
+        productId,
+        delta:
+          input.reason === 'entry'
+            ? input.quantity
+            : roundQuantity(input.quantity - (expectedStock ?? 0)),
+        expectedQuantity: expectedStock,
+        reason: input.reason,
+        note,
+        userId: viewer.id,
+        startTracking: true,
+      }),
+    );
+    return this.products.findOne(viewer, productId);
   }
 }

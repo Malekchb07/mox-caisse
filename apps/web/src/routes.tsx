@@ -3,14 +3,24 @@ import { createBrowserRouter } from 'react-router-dom';
 import { RequireAuth, RequireModule } from './auth/RequireAuth';
 import { DashboardPage } from './pages/DashboardPage';
 import { FiscalPage } from './pages/FiscalPage';
+import { PosSettingsPage } from './pages/PosSettingsPage';
+import { StockPage } from './pages/StockPage';
 import { TicketPrintPage } from './pages/TicketPrintPage';
 import { AdminPage } from './pages/AdminPage';
 import { KitchenPage } from './pages/KitchenPage';
 import { LoginPage } from './pages/LoginPage';
 import { PosPage } from './pages/PosPage';
 import { OperationsPage } from './pages/OperationsPage';
+import { PurchasesPage } from './pages/PurchasesPage';
 import { ProductsPage } from './pages/ProductsPage';
+import { ReportsPage } from './pages/ReportsPage';
 import { SalesPage } from './pages/SalesPage';
+import { LoyaltyPage } from './pages/LoyaltyPage';
+import { ExploitationPage } from './pages/ExploitationPage';
+import { OrdersPage } from './pages/OrdersPage';
+import { ShopOrderPage } from './pages/ShopOrderPage';
+import { ShopPage } from './pages/ShopPage';
+import { SellingPage } from './pages/SellingPage';
 import { WireframePage } from './pages/WireframePage';
 
 export const router = createBrowserRouter([
@@ -45,6 +55,30 @@ export const router = createBrowserRouter([
         <RequireModule module="catalog.products">
           <ProductsPage />
         </RequireModule>
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/pos-settings',
+    element: (
+      <RequireAuth>
+        <PosSettingsPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/reports',
+    element: (
+      <RequireAuth>
+        <ReportsPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/stock',
+    element: (
+      <RequireAuth>
+        <StockPage />
       </RequireAuth>
     ),
   },
@@ -87,6 +121,49 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <OperationsPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/purchases',
+    element: (
+      <RequireAuth>
+        <PurchasesPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/orders',
+    element: (
+      <RequireAuth>
+        <OrdersPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/exploitation',
+    element: (
+      <RequireAuth>
+        <ExploitationPage />
+      </RequireAuth>
+    ),
+  },
+  // Boutique ouverte au public, sans connexion.
+  { path: '/boutique/:slug', element: <ShopPage /> },
+  { path: '/boutique/:slug/commande/:token', element: <ShopOrderPage /> },
+  {
+    path: '/loyalty',
+    element: (
+      <RequireAuth>
+        <LoyaltyPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/selling',
+    element: (
+      <RequireAuth>
+        <SellingPage />
       </RequireAuth>
     ),
   },

@@ -5,7 +5,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Badge, FilterChips } from '../../components/ui';
 import { useData } from '../../context/DataContext';
 import { colors, sharedStyles as s } from '../../theme/styles';
-import { PERIODS, formatTND, inPeriod, type Period } from '../../utils/format';
+import {
+  formatQty,
+  formatTND,
+  inPeriod,
+  lineTotal,
+  PERIODS,
+  round3,
+  saleNet,
+  salePayments,
+  type Period,
+} from '../../utils/format';
 
 function Bar({ ratio }: { ratio: number }) {
   return (
@@ -45,7 +55,7 @@ export default function ReportsScreen() {
     (sale) => sale.status === 'refunded' || sale.status === 'cancelled',
   ).length;
 
-  const totalRevenue = useMemo(() => sales.reduce((sum, sale) => sum + sale.total, 0), [sales]);
+  const totalRevenue = useMemo(() => sales.reduce((sum, sale) => sum + saleNet(sale), 0), [sales]);
   const totalDiscounts = useMemo(
     () => sales.reduce((sum, sale) => sum + (sale.discount ?? 0), 0),
     [sales],
@@ -54,9 +64,14 @@ export default function ReportsScreen() {
 
   const byMethod = useMemo(() => {
     const map = new Map<string, number>();
-    sales.forEach((sale) =>
-      map.set(sale.paymentMethod, (map.get(sale.paymentMethod) ?? 0) + sale.total),
-    );
+    const add = (label: string, amount: number) =>
+      map.set(label, round3((map.get(label) ?? 0) + amount));
+    sales.forEach((sale) => {
+      salePayments(sale).forEach((part) => add(part.label, part.amount));
+      sale.refunds?.forEach((refund) =>
+        refund.payments.forEach((part) => add(part.label, -part.amount)),
+      );
+    });
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
   }, [sales]);
 
@@ -64,7 +79,7 @@ export default function ReportsScreen() {
     const map = new Map<number, number>();
     sales.forEach((sale) => {
       const hour = new Date(sale.date).getHours();
-      map.set(hour, (map.get(hour) ?? 0) + sale.total);
+      map.set(hour, (map.get(hour) ?? 0) + saleNet(sale));
     });
     return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
   }, [sales]);
@@ -75,8 +90,10 @@ export default function ReportsScreen() {
       sale.items.forEach((item) => {
         const current = map.get(item.name) ?? { qty: 0, revenue: 0 };
         map.set(item.name, {
-          qty: current.qty + item.qty,
-          revenue: current.revenue + item.price * item.qty,
+          qty: round3(current.qty + item.qty - (item.returnedQuantity ?? 0)),
+          revenue: round3(
+            current.revenue + lineTotal(item.price, item.qty - (item.returnedQuantity ?? 0)),
+          ),
         });
       }),
     );
@@ -203,7 +220,7 @@ export default function ReportsScreen() {
                 }}
               >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>
-                  {name} × {data.qty}
+                  {name} × {formatQty(data.qty)}
                 </Text>
                 <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
                   {formatTND(data.revenue)}
@@ -234,7 +251,11 @@ export default function ReportsScreen() {
               >
                 <Text style={{ color: colors.textPrimary, fontWeight: '600' }}>{p.name}</Text>
                 <Badge
-                  label={(p.stock ?? 0) <= 0 ? 'Rupture' : `${p.stock} restant(s)`}
+                  label={
+                    (p.stock ?? 0) <= 0
+                      ? 'Rupture'
+                      : `${formatQty(p.stock ?? 0, p.unit)} restant(s)`
+                  }
                   kind={(p.stock ?? 0) <= 0 ? 'danger' : 'warning'}
                 />
               </View>

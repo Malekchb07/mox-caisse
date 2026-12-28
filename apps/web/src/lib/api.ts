@@ -1,8 +1,10 @@
 import type {
+  CashCountLine,
   BusinessType,
   FiscalTicket,
   FiscalTicketRef,
   KitchenTicketEvent,
+  ProductUnit,
   SaleEvent,
   SalePageEvent,
   SessionWorkspace,
@@ -22,6 +24,13 @@ export type Product = {
   price: number;
   barcode: string;
   category: string | null;
+  familyId?: string | null;
+  unit: ProductUnit;
+  /** Prix d'achat et coût moyen hors taxes : envoyés aux responsables seulement. */
+  purchasePrice?: number | null;
+  averageCost?: number | null;
+  /** Quantité au magasin de l'utilisateur ; `totalStock` couvre tous les dépôts. */
+  totalStock?: number | null;
   stock: number | null;
   lowStockThreshold: number;
   /** Taux de TVA (%) ; le prix est TTC. */
@@ -29,7 +38,7 @@ export type Product = {
   imageUrl: string | null;
 };
 
-export type ProductInput = Omit<Product, 'id' | 'imageUrl'>;
+export type ProductInput = Omit<Product, 'id' | 'imageUrl' | 'averageCost' | 'totalStock' | 'familyId'>;
 export type ProductUpdateInput = Omit<ProductInput, 'stock'>;
 export type StockMovement = StockMovementEvent;
 export type StockAdjustmentInput = {
@@ -49,11 +58,13 @@ export type CashSession = {
   closingCash: number | null;
   expectedCash: number;
   difference: number | null;
+  closingCount: CashCountLine[] | null;
+  safeDeposit: number | null;
   openedAt: string;
   closedAt: string | null;
   openedBy: { id: string; firstName: string | null; lastName: string | null; email: string };
   summary: {
-    payments: Array<{ method: string; count: number; amount: number }>;
+    payments: Array<{ method: string; label: string; count: number; amount: number }>;
     cashRefunds: { count: number; amount: number };
   } | null;
   movements: Array<{
@@ -63,29 +74,6 @@ export type CashSession = {
     reason: string;
     note: string | null;
     createdAt: string;
-  }>;
-};
-export type Supplier = {
-  id: string;
-  name: string;
-  phone: string | null;
-  email: string | null;
-  address: string | null;
-};
-export type Purchase = {
-  id: string;
-  status: 'draft' | 'received' | 'cancelled';
-  totalAmount: number;
-  createdAt: string;
-  receivedAt: string | null;
-  supplier: { id: string; name: string };
-  items: Array<{
-    id: string;
-    productId: number;
-    productName: string;
-    quantity: number;
-    unitCost: number;
-    lineTotal: number;
   }>;
 };
 export type SaleQuery = {
@@ -173,6 +161,8 @@ export type TaxBreakdownEntry = {
 
 export type PaymentBreakdownEntry = {
   method: string;
+  /** Nom du mode ; absent des rapports antérieurs au paiement mixte. */
+  label?: string;
   salesMillimes: number;
   refundsMillimes: number;
   netMillimes: number;
@@ -322,7 +312,7 @@ export function getActiveRegisterId() {
 
 export const registerStorageKey = (branchId: string) => `caisse.register.${branchId}`;
 
-async function apiRequest<T>(path: string, token: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -350,6 +340,20 @@ async function apiRequest<T>(path: string, token: string, init: RequestInit = {}
     throw new Error(message || `Erreur API (${response.status})`);
   }
 
+  return response;
+}
+
+/** Téléchargement d'un fichier produit par le serveur. */
+export async function apiBlob(path: string, token: string): Promise<Blob> {
+  return (await apiFetch(path, token)).blob();
+}
+
+export async function apiRequest<T>(
+  path: string,
+  token: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await apiFetch(path, token, init);
   if (response.status === 204) return undefined as T;
   // Une réponse « null » (ex. aucun tiroir ouvert) arrive avec un corps vide.
   const text = await response.text();
@@ -435,40 +439,14 @@ export const createCashMovement = (
     },
   );
 
-export const closeCashSession = (token: string, sessionId: string, closingCash: number) =>
+export const closeCashSession = (
+  token: string,
+  sessionId: string,
+  input: { closingCash?: number; count?: CashCountLine[]; safeDeposit?: number },
+) =>
   apiRequest<CashSession>(`/cash-register/sessions/${encodeURIComponent(sessionId)}/close`, token, {
     method: 'POST',
-    body: JSON.stringify({ closingCash }),
-  });
-
-export const getSuppliers = (token: string) => apiRequest<Supplier[]>('/suppliers', token);
-
-export const createSupplier = (
-  token: string,
-  supplier: { name: string; phone?: string; email?: string; address?: string },
-) =>
-  apiRequest<Supplier>('/suppliers', token, {
-    method: 'POST',
-    body: JSON.stringify(supplier),
-  });
-
-export const getPurchases = (token: string) => apiRequest<Purchase[]>('/purchases', token);
-
-export const createPurchase = (
-  token: string,
-  purchase: {
-    supplierId: string;
-    items: Array<{ productId: number; quantity: number; unitCost: number }>;
-  },
-) =>
-  apiRequest<Purchase>('/purchases', token, {
-    method: 'POST',
-    body: JSON.stringify(purchase),
-  });
-
-export const receivePurchase = (token: string, purchaseId: string) =>
-  apiRequest<Purchase>(`/purchases/${encodeURIComponent(purchaseId)}/receive`, token, {
-    method: 'POST',
+    body: JSON.stringify(input),
   });
 
 export const updateKitchenTicket = (
@@ -539,10 +517,16 @@ export async function getSales(token: string): Promise<Sale[]> {
   return allSales;
 }
 
-export const refundSale = (token: string, id: string, reason: string) =>
+export type RefundInput = {
+  id: string;
+  reason: string;
+  lines: Array<{ itemId: string; quantity: number; restock: boolean }>;
+  paymentCode?: string;
+};
+export const refundSale = (token: string, id: string, input: RefundInput) =>
   apiRequest<Sale>(`/sales/${encodeURIComponent(id)}/refunds`, token, {
     method: 'POST',
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify(input),
   });
 
 export const getAdminUsers = (token: string) => apiRequest<AdminUser[]>('/users', token);

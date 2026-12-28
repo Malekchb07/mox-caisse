@@ -16,7 +16,14 @@ import { getFiscalTicket } from '../../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { printSaleReceipt } from '../printing/printReceipt';
 import { useSettingsStore } from '../state/settingsStore';
-import { buildReceiptText, formatDateTime, formatTND } from '../utils/format';
+import {
+  buildReceiptText,
+  formatDateTime,
+  formatQty,
+  formatTND,
+  lineTotal,
+  salePayments,
+} from '../utils/format';
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { SaleRecord } from '../types';
 import { Badge, Line } from './ui';
@@ -137,10 +144,10 @@ export default function ReceiptModal({
                     borderBottomColor: colors.border,
                   }}>
                   <Text style={{ color: colors.textPrimary }}>
-                    {item.qty} × {item.name}
+                    {formatQty(item.qty, item.unit)} × {item.name}
                   </Text>
                   <Text style={{ fontWeight: '700', color: colors.textPrimary }}>
-                    {formatTND(item.price * item.qty)}
+                    {formatTND(lineTotal(item.price, item.qty))}
                   </Text>
                 </View>
               ))}
@@ -154,7 +161,9 @@ export default function ReceiptModal({
                 </>
               ) : null}
               <Line label="Total TTC" value={formatTND(sale.total)} bold />
-              <Line label="Paiement" value={sale.paymentMethod} />
+              {salePayments(sale).map((part) => (
+                <Line key={part.code} label={part.label} value={formatTND(part.amount)} />
+              ))}
               {sale.amountReceived != null ? (
                 <Line label="Reçu" value={formatTND(sale.amountReceived)} />
               ) : null}

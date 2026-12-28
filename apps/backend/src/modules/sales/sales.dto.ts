@@ -1,7 +1,11 @@
+import { PaymentKind, PAYMENT_KINDS } from '@caisse/types';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
+  ArrayUnique,
+  IsBoolean,
+  Matches,
   IsDateString,
   IsIn,
   IsInt,
@@ -18,6 +22,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { PaymentPartDto } from '../pos/pos.dto';
+
 export class CreateSaleItemDto {
   @Type(() => Number)
   @IsInt()
@@ -25,8 +31,8 @@ export class CreateSaleItemDto {
   productId = 0;
 
   @Type(() => Number)
-  @IsInt()
-  @Min(1)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
   @Max(100000)
   quantity = 1;
 
@@ -71,8 +77,17 @@ export class CreateSaleDto {
   @Min(0)
   discount = 0;
 
-  @IsIn(['cash', 'card', 'mobile'])
-  paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
+  /** Paiement en un seul mode ; `payments` a priorité. */
+  @IsOptional()
+  @IsIn(PAYMENT_KINDS)
+  paymentMethod?: PaymentKind;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentPartDto)
+  payments?: PaymentPartDto[];
 
   /**
    * Caisse qui a encaissé (prioritaire sur l'en-tête du poste) : une vente hors
@@ -128,17 +143,55 @@ export class SaleQueryDto {
   to?: string;
 
   @IsOptional()
-  @IsIn(['cash', 'card', 'mobile'])
-  paymentMethod?: 'cash' | 'card' | 'mobile';
+  @IsIn([...PAYMENT_KINDS, 'mixed'])
+  paymentMethod?: PaymentKind | 'mixed';
 
   @IsOptional()
   @IsIn(['pending', 'completed', 'cancelled'])
   status?: 'pending' | 'completed' | 'cancelled';
 }
 
+export class ReturnLineDto {
+  @IsString()
+  @IsNotEmpty()
+  itemId!: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0.001)
+  quantity!: number;
+
+  /** Faux pour un article abîmé : il est remboursé sans revenir en stock. */
+  @IsOptional()
+  @IsBoolean()
+  restock?: boolean;
+}
+
 export class RefundSaleDto {
+  /** Identifiant choisi par la caisse : un renvoi ne rembourse pas deux fois. */
+  @IsOptional()
+  @Matches(/^[\w-]{8,64}$/)
+  id?: string;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(500)
   reason!: string;
+
+  /** Lignes retournées ; absentes, tout ce qui reste est retourné. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @ArrayUnique((line: ReturnLineDto) => line.itemId)
+  @ValidateNested({ each: true })
+  @Type(() => ReturnLineDto)
+  lines?: ReturnLineDto[];
+
+  /** Mode dans lequel tout est rendu ; absent, ceux de la vente sont repris dans l'ordre. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  paymentCode?: string;
 }

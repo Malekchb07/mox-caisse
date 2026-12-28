@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { returnedLineMillimes } from '@caisse/types';
+
 /** Taux de TVA tunisiens en vigueur (pourcentage). */
 export const TUNISIAN_VAT_RATES = [0, 7, 13, 19] as const;
 export type TunisianVatRate = (typeof TUNISIAN_VAT_RATES)[number];
@@ -22,10 +24,19 @@ export function formatMillimes(millimes: number): string {
   return `${sign}${Math.floor(absolute / 1000)}.${String(absolute % 1000).padStart(3, '0')}`;
 }
 
+/**
+ * Total TTC d'une ligne, arrondi au millime. La quantité est ramenée en millièmes
+ * entiers : 0,350 kg à 12,500 DT donne exactement 4375 millimes.
+ */
+export function lineTotalMillimes(unitPriceTtcMillimes: number, quantity: number): number {
+  return Math.round((unitPriceTtcMillimes * Math.round(quantity * 1000)) / 1000);
+}
+
 export type FiscalLineInput = {
   productId: number | null;
   name: string;
   quantity: number;
+  unit?: string;
   unitPriceTtc: number;
   taxRate: number;
 };
@@ -34,6 +45,7 @@ export type FiscalLine = {
   productId: number | null;
   name: string;
   quantity: number;
+  unit?: string;
   taxRate: number;
   unitPriceTtcMillimes: number;
   unitPriceHtMillimes: number;
@@ -76,16 +88,18 @@ export function computeFiscalTotals(
   const discountMillimes = toMillimes(discountAmount);
   const lines: FiscalLine[] = inputs.map((input) => {
     const unitPriceTtcMillimes = toMillimes(input.unitPriceTtc);
+    const grossTtcMillimes = lineTotalMillimes(unitPriceTtcMillimes, input.quantity);
     return {
       productId: input.productId,
       name: input.name,
       quantity: input.quantity,
+      unit: input.unit,
       taxRate: input.taxRate,
       unitPriceTtcMillimes,
       unitPriceHtMillimes: htFromTtc(unitPriceTtcMillimes, input.taxRate),
-      grossTtcMillimes: unitPriceTtcMillimes * input.quantity,
+      grossTtcMillimes,
       discountMillimes: 0,
-      netTtcMillimes: unitPriceTtcMillimes * input.quantity,
+      netTtcMillimes: grossTtcMillimes,
     };
   });
   const grossTtcMillimes = lines.reduce((sum, line) => sum + line.grossTtcMillimes, 0);
@@ -104,6 +118,17 @@ export function computeFiscalTotals(
       line.discountMillimes = share;
       line.netTtcMillimes = line.grossTtcMillimes - share;
     });
+    // Remise proche du total : les millimes arrondis peuvent dépasser la dernière ligne.
+    const last = lines[lines.length - 1]!;
+    for (const line of lines) {
+      if (last.netTtcMillimes >= 0) break;
+      const moved = Math.min(-last.netTtcMillimes, line.netTtcMillimes);
+      if (moved <= 0) continue;
+      line.discountMillimes += moved;
+      line.netTtcMillimes -= moved;
+      last.discountMillimes -= moved;
+      last.netTtcMillimes += moved;
+    }
   }
 
   const byRate = new Map<number, number>();
@@ -124,6 +149,80 @@ export function computeFiscalTotals(
     totalTtcMillimes: grossTtcMillimes - discountMillimes,
     totalHtMillimes: taxBreakdown.reduce((sum, entry) => sum + entry.htMillimes, 0),
     totalTaxMillimes: taxBreakdown.reduce((sum, entry) => sum + entry.taxMillimes, 0),
+    taxBreakdown,
+  };
+}
+
+export type ReturnLineInput = {
+  name: string;
+  unit?: string;
+  unitPriceTtc: number;
+  taxRate: number;
+  /** Quantité vendue et total de la ligne après remise. */
+  quantity: number;
+  netMillimes: number;
+  returnedBefore: number;
+  returnedNow: number;
+};
+
+/**
+ * Totaux d'un retour, partiel ou total. Chaque montant est la différence entre le
+ * cumul retourné après et avant : quel que soit le nombre de retours, leur somme
+ * (TTC, HT et TVA) égale exactement celle du ticket d'origine.
+ */
+export function computeReturnTotals(inputs: ReturnLineInput[]): FiscalTotals {
+  const cumulative = (input: ReturnLineInput, quantity: number) =>
+    returnedLineMillimes(
+      {
+        unitPrice: input.unitPriceTtc,
+        quantity: input.quantity,
+        netTotal: input.netMillimes / 1000,
+      },
+      quantity,
+    );
+  const before = new Map<number, number>();
+  const after = new Map<number, number>();
+  const lines: FiscalLine[] = [];
+  for (const input of inputs) {
+    const start = cumulative(input, input.returnedBefore);
+    const end = cumulative(
+      input,
+      Math.round((input.returnedBefore + input.returnedNow) * 1000) / 1000,
+    );
+    before.set(input.taxRate, (before.get(input.taxRate) ?? 0) + start.net);
+    after.set(input.taxRate, (after.get(input.taxRate) ?? 0) + end.net);
+    if (input.returnedNow <= 0) continue;
+    const unitPriceTtcMillimes = toMillimes(input.unitPriceTtc);
+    const grossTtcMillimes = end.gross - start.gross;
+    const netTtcMillimes = end.net - start.net;
+    lines.push({
+      productId: null,
+      name: input.name,
+      quantity: input.returnedNow,
+      unit: input.unit,
+      taxRate: input.taxRate,
+      unitPriceTtcMillimes,
+      unitPriceHtMillimes: htFromTtc(unitPriceTtcMillimes, input.taxRate),
+      grossTtcMillimes,
+      discountMillimes: grossTtcMillimes - netTtcMillimes,
+      netTtcMillimes,
+    });
+  }
+  const taxBreakdown = [...new Set(lines.map((line) => line.taxRate))]
+    .sort((left, right) => left - right)
+    .map((rate) => {
+      const ttcMillimes = after.get(rate)! - before.get(rate)!;
+      const htMillimes = htFromTtc(after.get(rate)!, rate) - htFromTtc(before.get(rate)!, rate);
+      return { rate, ttcMillimes, htMillimes, taxMillimes: ttcMillimes - htMillimes };
+    });
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+  return {
+    lines,
+    grossTtcMillimes: sum(lines.map((line) => line.grossTtcMillimes)),
+    discountMillimes: sum(lines.map((line) => line.discountMillimes)),
+    totalTtcMillimes: sum(lines.map((line) => line.netTtcMillimes)),
+    totalHtMillimes: sum(taxBreakdown.map((entry) => entry.htMillimes)),
+    totalTaxMillimes: sum(taxBreakdown.map((entry) => entry.taxMillimes)),
     taxBreakdown,
   };
 }

@@ -1186,3 +1186,392 @@ tbody tr:last-child td {
   border-color: #f79009;
   background: #fffaeb;
 }
+
+.form-grid label select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 9px 11px;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #28334a;
+  font-size: 12px;
+}
+
+.stock-line {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  align-items: end;
+  margin-top: 13px;
+}
+
+.denomination-grid {
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  margin-top: 13px;
+}
+
+.text-button + .text-button {
+  margin-left: 14px !important;
+}
+
+.stock-line + button {
+  margin-top: 13px;
+}
+
+/* ---------- Rapports et étiquettes ---------- */
+th.number,
+td.number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-table td {
+  height: 40px;
+}
+
+.activity-table td {
+  height: auto;
+  padding-top: 9px;
+  padding-bottom: 9px;
+  vertical-align: top;
+}
+
+/* Le résultat d'une action reste visible au milieu d'un long formulaire. */
+.sticky-notices {
+  position: sticky;
+  top: 12px;
+  z-index: 5;
+}
+
+.activity-target {
+  max-width: 190px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.exploitation .panel p:not(.empty-state) {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.exploitation .panel h2:not(:first-child) {
+  margin-top: 28px;
+}
+
+.exploitation .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+
+.exploitation .form-grid .wide {
+  grid-column: 1 / -1;
+}
+
+.exploitation .report-actions {
+  justify-content: flex-end;
+}
+
+.activity-details {
+  min-width: 190px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.report-table tfoot td {
+  color: #28334a;
+  border-top: 2px solid #e5e9f0;
+  border-bottom: 0;
+  font-weight: 750;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.report-stale {
+  opacity: 0.55;
+}
+
+.report-filters,
+.report-stale > .panel,
+div[aria-busy] > .panel {
+  margin-bottom: 16px;
+}
+
+.copies-input {
+  width: 74px;
+  padding: 7px 9px;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+}
+
+.label {
+  box-sizing: border-box;
+  padding: 1.5mm 2mm;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: hidden;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.label-name {
+  max-width: 100%;
+  max-height: 2.3em;
+  overflow: hidden;
+  font-weight: 700;
+}
+
+.label-price strong {
+  font-size: 2em;
+}
+
+.label-price s {
+  margin-right: 0.5em;
+}
+
+.label-barcode {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+.label-code {
+  font-size: 0.8em;
+  letter-spacing: 0.08em;
+}
+
+.label-preview {
+  width: max-content;
+  margin-top: 16px;
+  border: 1px dashed #c3cad6;
+}
+
+.label-print {
+  display: none;
+}
+
+.label-page {
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  break-after: page;
+}
+
+.label-page:last-child {
+  break-after: auto;
+}
+
+.stock-line + .report-actions {
+  margin: 14px 0 8px;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+}
+
+@media (max-width: 680px) {
+  .page-heading {
+    flex-wrap: wrap;
+  }
+
+  .page-heading .filter-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* ---------- Achats et fournisseurs ---------- */
+.purchase-heading {
+  flex-wrap: wrap;
+}
+
+.purchase-tabs {
+  flex-wrap: wrap;
+}
+
+.purchase-text {
+  margin: 14px 0;
+  font-size: 13px;
+}
+
+.purchase-section {
+  margin-top: 16px;
+}
+
+.purchase-pending {
+  flex-wrap: wrap;
+}
+
+.purchase-lines td {
+  padding: 6px;
+  white-space: normal;
+}
+
+.purchase-lines td.number {
+  white-space: nowrap;
+}
+
+.purchase-lines td > select + input {
+  margin-top: 6px;
+}
+
+.purchase-lines input:not([type='checkbox']),
+.purchase-lines select {
+  width: 100%;
+  min-width: 82px;
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+}
+
+.purchase-lines td:first-child {
+  min-width: 170px;
+}
+
+.purchase-footer {
+  display: grid;
+  grid-template-columns: 1fr minmax(240px, 320px);
+  align-items: start;
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.purchase-totals,
+.purchase-totals > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px 16px;
+}
+
+.purchase-totals {
+  margin: 0;
+  padding: 14px;
+  border-radius: 10px;
+  background: #f8f9fc;
+  font-size: 12px;
+}
+
+.purchase-totals > div {
+  grid-column: 1 / -1;
+}
+
+.purchase-totals dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.purchase-link {
+  margin-right: 14px;
+}
+
+.purchase-check {
+  display: block;
+  margin: 14px 0;
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .purchase-footer {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Clients et factures ---------- */
+.sales-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.sales-parties > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid #e5e9f0;
+  border-radius: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .sales-parties {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-grid + .secondary-button {
+  margin-top: 13px;
+}
+
+/* ---------- Commandes et livraisons ---------- */
+.order-new { background: #fff4e5; color: #b54708; }
+.order-confirmed { background: #e8f0ff; color: #1d4ed8; }
+.order-ready { background: #e7f8ef; color: #067647; }
+.order-shipped { background: #f1ebff; color: #6d28d9; }
+.order-delivered { background: #eef1f6; color: #475467; }
+.order-cancelled { background: #fdecec; color: #b42318; }
+.order-short { color: #b42318; font-weight: 700; }
+.order-found { width: 96px; padding: 8px; border: 1px solid #d0d5dd; border-radius: 8px; font: inherit; text-align: right; }
+.order-events { margin: 0; padding-left: 18px; color: #475467; font-size: 14px; line-height: 1.8; }
+.order-text { display: grid; gap: 6px; margin-top: 14px; font-size: 13px; font-weight: 700; }
+.order-text textarea, .purchase-text textarea { width: 100%; padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 10px; font: inherit; font-weight: 400; }
+
+.sheet-print { color: #000; font-size: 12px; }
+.sheet-page { break-after: page; }
+.sheet-page:last-child { break-after: auto; }
+.sheet-page h1 { font-size: 20px; }
+.sheet-page table { width: 100%; border-collapse: collapse; margin: 14px 0; }
+.sheet-page th, .sheet-page td { border: 1px solid #999; padding: 6px 8px; text-align: left; vertical-align: top; color: #000; }
+.sheet-page .number { text-align: right; white-space: nowrap; }
+.sheet-page tfoot td { font-weight: 700; }
+.sheet-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.sheet-sign { margin-top: 30px; min-height: 70px; }
+
+/* ---------- Boutique publique ---------- */
+.shop-shell { width: min(1080px, 100%); margin: 0 auto; padding: 24px 16px 110px; }
+.shop-header h1 { margin: 0 0 4px; font-size: 28px; }
+.shop-header p { margin: 0 0 18px; color: #475467; }
+.shop-categories { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.shop-categories button { width: auto; margin: 0; color: #344054; padding: 8px 14px; border: 1px solid #d0d5dd; border-radius: 999px; background: #fff; font: inherit; font-size: 14px; cursor: pointer; }
+.shop-categories button.selected { background: #2563eb; border-color: #2563eb; color: #fff; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 14px; }
+.shop-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #e4e7ec; border-radius: 14px; background: #fff; }
+.shop-card img, .shop-noimage { width: 100%; aspect-ratio: 1; border-radius: 10px; object-fit: cover; }
+.shop-noimage { display: grid; place-items: center; background: #eef2fb; color: #6b84b8; font-size: 40px; font-weight: 700; }
+.shop-card h2 { margin: 0; font-size: 15px; }
+.shop-card p { margin: 0; color: #475467; font-size: 13px; }
+.shop-price { margin-top: auto; font-size: 13px; }
+.shop-price strong { font-size: 16px; }
+.shop-price s { margin-left: 6px; color: #667085; }
+.shop-price small { display: block; color: #b54708; }
+.shop-quantity { display: flex; align-items: center; justify-content: space-between; }
+.shop-quantity button { display: grid; place-items: center; width: 40px; height: 40px; margin: 0; padding: 0; line-height: 1; border: 0; border-radius: 10px; background: #e8f0ff; color: #1d4ed8; font-size: 20px; cursor: pointer; }
+.shop-bar { position: fixed; inset: auto 0 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px max(16px, calc((100vw - 1048px) / 2)); border-top: 1px solid #e4e7ec; background: #fff; }
+.shop-summary { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+.shop-summary td { padding: 10px 0; border-bottom: 1px solid #eef1f6; }
+.shop-summary .number { text-align: right; white-space: nowrap; }
+.shop-total > div { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; }
+.shop-total dd { margin: 0; white-space: nowrap; }
+.shop-terms { margin: 20px 0; font-size: 14px; }
+.shop-terms summary { font-weight: 700; cursor: pointer; }
+.shop-terms p { white-space: pre-line; color: #475467; }
+.shop-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 30px; color: #475467; font-size: 13px; }
+a.primary-button { display: inline-flex; align-items: center; justify-content: center; color: #fff; text-align: center; }
+.shop-shell .modal-actions { flex-wrap: wrap; }
+@media print { .shop-shell .no-print { display: none; } }

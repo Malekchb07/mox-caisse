@@ -1,5 +1,5 @@
 import { OmitType, PartialType } from '@nestjs/swagger';
-import { IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreateProductDto {
   @IsString()
@@ -18,15 +18,32 @@ export class CreateProductDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   category?: string | null;
 
+  /** Famille de l'article ; prioritaire sur `category`. */
   @IsOptional()
-  @IsInt()
+  @IsString()
+  @MaxLength(64)
+  familyId?: string | null;
+
+  @IsOptional()
+  @IsIn(['piece', 'kg', 'litre', 'metre'])
+  unit?: 'piece' | 'kg' | 'litre' | 'metre';
+
+  /** Prix d'achat hors taxes, réservé aux responsables. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
+  @Min(0)
+  purchasePrice?: number | null;
+
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   stock?: number | null;
 
   @IsOptional()
-  @IsInt()
+  @IsNumber({ maxDecimalPlaces: 3 })
   @Min(0)
   lowStockThreshold = 5;
 
@@ -37,3 +54,15 @@ export class CreateProductDto {
 }
 
 export class UpdateProductDto extends PartialType(OmitType(CreateProductDto, ['stock'] as const)) {}
+
+export class SaveFamilyDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name = '';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  parentId?: string | null;
+}

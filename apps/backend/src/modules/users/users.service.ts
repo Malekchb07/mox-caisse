@@ -166,7 +166,11 @@ export class UsersService {
       });
       return { deleted: true };
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') {
+      // PostgreSQL 18 et suivants signalent un RESTRICT par 23001, que Prisma 5 ne reconnaît pas.
+      const referenced =
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') ||
+        (error instanceof Prisma.PrismaClientUnknownRequestError && error.message.includes('23001'));
+      if (referenced) {
         throw new ConflictException(
           'Cet utilisateur est référencé dans un historique d’audit et ne peut pas être supprimé.',
         );

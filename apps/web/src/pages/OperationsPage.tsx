@@ -5,21 +5,12 @@ import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
 import {
   CashSession,
-  closeCashSession,
   createCashMovement,
-  createPurchase,
-  createSupplier,
   getCashSessions,
   getCurrentCashSession,
-  getProducts,
-  getPurchases,
-  getSuppliers,
   openCashSession,
-  Product,
-  Purchase,
-  receivePurchase,
-  Supplier,
 } from '../lib/api';
+import { DrawerClosing, SafePanel } from '../components/DrawerPanels';
 
 const money = new Intl.NumberFormat('fr-TN', {
   style: 'currency',
@@ -29,32 +20,16 @@ const money = new Intl.NumberFormat('fr-TN', {
 });
 const dateTime = new Intl.DateTimeFormat('fr-TN', { dateStyle: 'medium', timeStyle: 'short' });
 
-type PurchaseLineDraft = { productId: string; quantity: string; unitCost: string };
-const emptyPurchaseLine = (): PurchaseLineDraft => ({ productId: '', quantity: '1', unitCost: '' });
-
-const SESSION_METHOD_LABELS: Record<string, string> = {
-  cash: 'Espèces',
-  card: 'Carte',
-  mobile: 'Paiement mobile',
-};
-
 export function OperationsPage() {
   const { token } = useAuth();
   const workspace = useWorkspace();
   const isManager = workspace.user.roles.some((role) => ['manager', 'owner'].includes(role));
   const [session, setSession] = useState<CashSession | null>(null);
   const [sessionHistory, setSessionHistory] = useState<CashSession[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [purchases, setPurchases] = useState<Purchase[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
   const [openingFloat, setOpeningFloat] = useState('0');
-  const [closingCash, setClosingCash] = useState('');
   const [movementType, setMovementType] = useState<'cash_in' | 'cash_out'>('cash_in');
   const [movementAmount, setMovementAmount] = useState('');
   const [movementReason, setMovementReason] = useState('');
-  const [supplierForm, setSupplierForm] = useState({ name: '', phone: '', email: '' });
-  const [supplierId, setSupplierId] = useState('');
-  const [purchaseLines, setPurchaseLines] = useState<PurchaseLineDraft[]>([emptyPurchaseLine()]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { current: register, activeRegisters } = useRegisters();
@@ -68,25 +43,12 @@ export function OperationsPage() {
     setLoading(true);
     setError('');
     try {
-      const [current, sessions, supplierRows, purchaseRows, productRows] = await Promise.all([
+      const [current, sessions] = await Promise.all([
         registerMissing ? Promise.resolve(null) : getCurrentCashSession(token),
         getCashSessions(token),
-        getSuppliers(token),
-        getPurchases(token),
-        getProducts(token),
       ]);
       setSession(current);
       setSessionHistory(sessions);
-      setSuppliers(supplierRows);
-      setPurchases(purchaseRows);
-      setProducts(productRows);
-      setSupplierId((current) => current || supplierRows[0]?.id || '');
-      setPurchaseLines((current) =>
-        current.map((line) => ({
-          ...line,
-          productId: line.productId || String(productRows[0]?.id ?? ''),
-        })),
-      );
     } catch (loadError) {
       setError(
         loadError instanceof Error ? loadError.message : 'Impossible de charger les opérations.',
@@ -138,55 +100,6 @@ export function OperationsPage() {
     }, 'Mouvement de caisse enregistré.');
   };
 
-  const handleCloseSession = (event: FormEvent) => {
-    event.preventDefault();
-    if (!session) return;
-    void runAction(async () => {
-      await closeCashSession(token, session.id, Number(closingCash));
-      setClosingCash('');
-    }, 'Session clôturée et rapprochée.');
-  };
-
-  const handleCreateSupplier = (event: FormEvent) => {
-    event.preventDefault();
-    void runAction(async () => {
-      const saved = await createSupplier(token, {
-        name: supplierForm.name.trim(),
-        phone: supplierForm.phone.trim() || undefined,
-        email: supplierForm.email.trim() || undefined,
-      });
-      setSupplierForm({ name: '', phone: '', email: '' });
-      setSupplierId(saved.id);
-    }, 'Fournisseur ajouté.');
-  };
-
-  const updatePurchaseLine = (index: number, patch: Partial<PurchaseLineDraft>) => {
-    setPurchaseLines((current) =>
-      current.map((line, lineIndex) => (lineIndex === index ? { ...line, ...patch } : line)),
-    );
-  };
-
-  const handleCreatePurchase = (event: FormEvent) => {
-    event.preventDefault();
-    void runAction(async () => {
-      await createPurchase(token, {
-        supplierId,
-        items: purchaseLines.map((line) => ({
-          productId: Number(line.productId),
-          quantity: Number(line.quantity),
-          unitCost: Number(line.unitCost),
-        })),
-      });
-      setPurchaseLines([emptyPurchaseLine()]);
-    }, 'Bon d’achat créé en brouillon.');
-  };
-
-  const handleReceive = (purchase: Purchase) => {
-    void runAction(async () => {
-      await receivePurchase(token, purchase.id);
-    }, 'Réception enregistrée et stock mis à jour.');
-  };
-
   if (!isManager) {
     return (
       <BackofficeLayout>
@@ -194,7 +107,7 @@ export function OperationsPage() {
           <div>
             <p className="eyebrow">Opérations</p>
             <h1>Accès réservé</h1>
-            <p className="muted">Les sessions de caisse et les achats sont réservés aux gérants.</p>
+            <p className="muted">Les sessions de caisse sont réservées aux gérants.</p>
           </div>
         </div>
       </BackofficeLayout>
@@ -205,8 +118,8 @@ export function OperationsPage() {
     <BackofficeLayout>
       <div className="page-heading">
         <div>
-          <p className="eyebrow">Gestion financière et stock</p>
-          <h1>Caisse et approvisionnement</h1>
+          <p className="eyebrow">Gestion financière</p>
+          <h1>Tiroir et caisse centrale</h1>
           <p className="muted">{workspace.branch.name}</p>
         </div>
         <button
@@ -285,8 +198,8 @@ export function OperationsPage() {
             {session.summary ? (
               <div className="metric-row">
                 {session.summary.payments.map((row) => (
-                  <article className="metric-card" key={row.method}>
-                    <span>{SESSION_METHOD_LABELS[row.method] ?? row.method}</span>
+                  <article className="metric-card" key={`${row.method}-${row.label}`}>
+                    <span>{row.label}</span>
                     <strong>{money.format(row.amount)}</strong>
                     <small>{row.count} encaissement(s)</small>
                   </article>
@@ -338,29 +251,7 @@ export function OperationsPage() {
                 Enregistrer le mouvement
               </button>
             </form>
-            <form className="product-form" onSubmit={handleCloseSession}>
-              <h3>Clôture et rapprochement</h3>
-              <div className="form-grid">
-                <label>
-                  Espèces comptées (TND)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.001"
-                    required
-                    value={closingCash}
-                    onChange={(event) => setClosingCash(event.target.value)}
-                  />
-                </label>
-              </div>
-              <p className="muted">
-                Écart calculé :{' '}
-                {closingCash ? money.format(Number(closingCash) - session.expectedCash) : '—'}
-              </p>
-              <button type="submit" className="primary-button" disabled={saving}>
-                Clôturer la session
-              </button>
-            </form>
+            <DrawerClosing key={session.id} token={token} session={session} saving={saving} runAction={runAction} />
             <div className="table-scroll">
               <table>
                 <thead>
@@ -395,229 +286,7 @@ export function OperationsPage() {
         )}
       </section>
 
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Fournisseurs</h2>
-            <p className="muted">{suppliers.length} fournisseur(s) dans l’entreprise.</p>
-          </div>
-        </div>
-        <form className="product-form" onSubmit={handleCreateSupplier}>
-          <div className="form-grid">
-            <label>
-              Nom
-              <input
-                required
-                maxLength={160}
-                value={supplierForm.name}
-                onChange={(event) =>
-                  setSupplierForm((current) => ({ ...current, name: event.target.value }))
-                }
-              />
-            </label>
-            <label>
-              Téléphone
-              <input
-                maxLength={40}
-                value={supplierForm.phone}
-                onChange={(event) =>
-                  setSupplierForm((current) => ({ ...current, phone: event.target.value }))
-                }
-              />
-            </label>
-            <label>
-              E-mail
-              <input
-                type="email"
-                value={supplierForm.email}
-                onChange={(event) =>
-                  setSupplierForm((current) => ({ ...current, email: event.target.value }))
-                }
-              />
-            </label>
-          </div>
-          <button type="submit" className="primary-button" disabled={saving}>
-            Ajouter le fournisseur
-          </button>
-        </form>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Fournisseur</th>
-                <th>Téléphone</th>
-                <th>E-mail</th>
-              </tr>
-            </thead>
-            <tbody>
-              {suppliers.map((supplier) => (
-                <tr key={supplier.id}>
-                  <td>{supplier.name}</td>
-                  <td>{supplier.phone ?? '—'}</td>
-                  <td>{supplier.email ?? '—'}</td>
-                </tr>
-              ))}
-              {!suppliers.length ? (
-                <tr>
-                  <td colSpan={3}>Aucun fournisseur enregistré.</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Achats et réceptions</h2>
-            <p className="muted">La réception met à jour le stock et conserve chaque mouvement.</p>
-          </div>
-        </div>
-        <form className="product-form" onSubmit={handleCreatePurchase}>
-          <div className="form-grid">
-            <label>
-              Fournisseur
-              <select
-                required
-                value={supplierId}
-                onChange={(event) => setSupplierId(event.target.value)}
-              >
-                <option value="">Sélectionner</option>
-                {suppliers.map((supplier) => (
-                  <option key={supplier.id} value={supplier.id}>
-                    {supplier.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {purchaseLines.map((line, index) => (
-            <div className="form-grid" key={index}>
-              <label>
-                Produit
-                <select
-                  required
-                  value={line.productId}
-                  onChange={(event) => updatePurchaseLine(index, { productId: event.target.value })}
-                >
-                  <option value="">Sélectionner</option>
-                  {products.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Quantité
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  required
-                  value={line.quantity}
-                  onChange={(event) => updatePurchaseLine(index, { quantity: event.target.value })}
-                />
-              </label>
-              <label>
-                Coût unitaire (TND)
-                <input
-                  type="number"
-                  min="0.001"
-                  step="0.001"
-                  required
-                  value={line.unitCost}
-                  onChange={(event) => updatePurchaseLine(index, { unitCost: event.target.value })}
-                />
-              </label>
-              {purchaseLines.length > 1 ? (
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() =>
-                    setPurchaseLines((current) =>
-                      current.filter((_, lineIndex) => lineIndex !== index),
-                    )
-                  }
-                >
-                  Retirer
-                </button>
-              ) : null}
-            </div>
-          ))}
-          <div className="form-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              onClick={() => setPurchaseLines((current) => [...current, emptyPurchaseLine()])}
-            >
-              Ajouter un article
-            </button>
-            <button
-              type="submit"
-              className="primary-button"
-              disabled={saving || !suppliers.length || !products.length}
-            >
-              Créer le bon d’achat
-            </button>
-          </div>
-        </form>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Fournisseur</th>
-                <th>Articles</th>
-                <th>Total</th>
-                <th>État</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {purchases.map((purchase) => (
-                <tr key={purchase.id}>
-                  <td>{dateTime.format(new Date(purchase.createdAt))}</td>
-                  <td>{purchase.supplier.name}</td>
-                  <td>
-                    {purchase.items
-                      .map((item) => `${item.quantity} × ${item.productName}`)
-                      .join(', ')}
-                  </td>
-                  <td>{money.format(purchase.totalAmount)}</td>
-                  <td>
-                    {purchase.status === 'received'
-                      ? 'Réceptionné'
-                      : purchase.status === 'draft'
-                        ? 'Brouillon'
-                        : 'Annulé'}
-                  </td>
-                  <td>
-                    {purchase.status === 'draft' ? (
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={saving}
-                        onClick={() => handleReceive(purchase)}
-                      >
-                        Réceptionner
-                      </button>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!purchases.length ? (
-                <tr>
-                  <td colSpan={6}>Aucun achat enregistré.</td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <SafePanel token={token} session={session} saving={saving} runAction={runAction} />
 
       <section className="panel">
         <h2>Sessions précédentes</h2>
@@ -632,6 +301,7 @@ export function OperationsPage() {
                 <th>Attendu</th>
                 <th>Compté</th>
                 <th>Écart</th>
+                <th>Versé au coffre</th>
               </tr>
             </thead>
             <tbody>
@@ -646,11 +316,12 @@ export function OperationsPage() {
                     <td>{money.format(item.expectedCash)}</td>
                     <td>{item.closingCash === null ? '—' : money.format(item.closingCash)}</td>
                     <td>{item.difference === null ? '—' : money.format(item.difference)}</td>
+                    <td>{item.safeDeposit === null ? '—' : money.format(item.safeDeposit)}</td>
                   </tr>
                 ))}
               {!sessionHistory.some((item) => item.status === 'closed') ? (
                 <tr>
-                  <td colSpan={6}>Aucune session clôturée.</td>
+                  <td colSpan={7}>Aucune session clôturée.</td>
                 </tr>
               ) : null}
             </tbody>

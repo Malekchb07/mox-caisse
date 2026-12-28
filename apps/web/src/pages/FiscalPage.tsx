@@ -63,6 +63,7 @@ const AUDIT_LABELS: Record<string, string> = {
   fiscal_identity_changed: 'Identité fiscale modifiée',
   fiscal_device_changed: 'Module fiscal / caisse modifié',
   late_offline_sale: 'Vente hors ligne synchronisée en retard',
+  late_voucher_conflict: 'Bon d’achat déjà utilisé, vente hors ligne gardée',
   offline_price_override: 'Prix hors ligne validé par un responsable',
   transmission_failure: 'Échec de transmission',
   transmission_outage_started: 'Liaison avec la plateforme interrompue',
@@ -80,7 +81,16 @@ function formatDateTime(value: string): string {
   );
 }
 
-function UserBreakdownTable({ users }: { users: UserBreakdownEntry[] }) {
+const paymentLabel = (entry: { method: string; label?: string }) =>
+  entry.label ?? PAYMENT_LABELS[entry.method] ?? entry.method;
+
+function UserBreakdownTable({
+  users,
+  paymentBreakdown,
+}: {
+  users: UserBreakdownEntry[];
+  paymentBreakdown: PaymentBreakdownEntry[];
+}) {
   const methods = [...new Set(users.flatMap((user) => Object.keys(user.payments)))].sort();
   return (
     <div className="table-scroll">
@@ -91,7 +101,11 @@ function UserBreakdownTable({ users }: { users: UserBreakdownEntry[] }) {
             <th>Ventes</th>
             <th>Remb.</th>
             {methods.map((method) => (
-              <th key={method}>{PAYMENT_LABELS[method] ?? method}</th>
+              <th key={method}>
+                {paymentLabel(
+                  paymentBreakdown.find((entry) => entry.method === method) ?? { method },
+                )}
+              </th>
             ))}
             <th>Net TTC</th>
             <th>Copies</th>
@@ -175,7 +189,7 @@ function BreakdownTables({
         <tbody>
           {paymentBreakdown.map((entry) => (
             <tr key={entry.method}>
-              <td>{PAYMENT_LABELS[entry.method] ?? entry.method}</td>
+              <td>{paymentLabel(entry)}</td>
               <td>{formatMillimes(entry.salesMillimes)}</td>
               <td>{formatMillimes(entry.refundsMillimes)}</td>
               <td>{formatMillimes(entry.netMillimes)}</td>
@@ -194,7 +208,7 @@ function BreakdownTables({
     {userBreakdown && userBreakdown.length > 0 ? (
       <>
         <h3>Par utilisateur (caissier, vendeur, serveur)</h3>
-        <UserBreakdownTable users={userBreakdown} />
+        <UserBreakdownTable users={userBreakdown} paymentBreakdown={paymentBreakdown} />
       </>
     ) : null}
     </>
