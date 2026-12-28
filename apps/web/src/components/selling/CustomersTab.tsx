@@ -1,7 +1,7 @@
 import type { CustomerAccountView, CustomerPriceView, CustomerStatement } from '@caisse/types';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 
-import { dayLabel, PERIOD_PRESETS } from '../../lib/days';
+import { dayLabel, PERIOD_PRESETS, tunisDay } from '../../lib/days';
 import { formatTnd } from '../../lib/quantity';
 import {
   addCustomerPrice,
@@ -83,6 +83,7 @@ function CustomerForm(props: Shared & { customer: CustomerAccountView | null; on
     vatExemptionUntil: customer?.vatExemptionUntil ?? '',
     note: customer?.note ?? '',
     isActive: customer?.isActive ?? true,
+    messagesConsentDay: customer?.messagesConsentDay ?? '',
   });
   const patch = (change: Partial<typeof form>) => setForm((current) => ({ ...current, ...change }));
   const number = (value: string) => (value === '' ? null : Number(value));
@@ -138,6 +139,10 @@ function CustomerForm(props: Shared & { customer: CustomerAccountView | null; on
         </label>
         <label className="form-wide">Note<input maxLength={500} value={form.note} onChange={(event) => patch({ note: event.target.value })} /></label>
       </div>
+      <label className="purchase-check">
+        <input type="checkbox" checked={form.messagesConsentDay !== ''} onChange={(event) => patch({ messagesConsentDay: event.target.checked ? tunisDay() : '' })} /> Accepte de recevoir des messages
+        {form.messagesConsentDay ? <small className="muted">&nbsp;depuis le {dayLabel(form.messagesConsentDay)}</small> : null}
+      </label>
       {customer ? (
         <label className="purchase-check">
           <input type="checkbox" checked={form.isActive} onChange={(event) => patch({ isActive: event.target.checked })} /> Client actif

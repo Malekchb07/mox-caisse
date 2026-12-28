@@ -10,17 +10,20 @@ import { Chip, FilterChips, Line } from './ui';
 
 const QUICK_CASH = [10, 20, 50, 100];
 /** Paiements dont on relève le numéro. */
-const WITH_REFERENCE = ['voucher', 'cheque'];
+const WITH_REFERENCE = ['voucher', 'cheque', 'store_credit'];
+/** Modes réservés à la vente en caisse, pas à l'encaissement d'une table. */
+const TILL_ONLY = ['account', 'store_credit'];
 
 type Draft = { code: string; amount: string; reference: string };
 
 /**
  * Saisie du règlement : un mode, ou plusieurs dont un seul peut recevoir le reste.
- * `client` : client choisi, ou undefined là où l'on ne vend pas à crédit.
+ * `client` : client choisi, ou undefined là où l'on ne vend ni à crédit ni contre un bon.
  */
 export function usePayment(total: number, client?: Client | null) {
   const allModes = usePosConfigStore((state) => state.config.paymentModes);
-  const modes = client === undefined ? allModes.filter((mode) => mode.kind !== 'account') : allModes;
+  const modes =
+    client === undefined ? allModes.filter((mode) => !TILL_ONLY.includes(mode.kind)) : allModes;
   const [split, setSplit] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [received, setReceived] = useState('');
@@ -64,6 +67,8 @@ export function usePayment(total: number, client?: Client | null) {
         : `Les paiements dépassent le total de ${formatTND(-remainder)}.`;
   } else if (parts.length > 1 && parts.some((part) => part.amount <= 0)) {
     error = 'Chaque mode de paiement doit avoir un montant.';
+  } else if (parts.some((part) => part.kind === 'store_credit' && !part.reference)) {
+    error = 'Scannez ou saisissez le code du bon.';
   } else if (onAccount && !client) {
     error = 'Choisissez un client enregistré pour vendre à crédit.';
   } else if (onAccount && limit !== null && owed > limit) {
@@ -79,8 +84,23 @@ export function usePayment(total: number, client?: Client | null) {
     else if (selected.length > 1) setDrafts(selected.filter((item) => item.code !== code));
   };
 
+  /** Présente un bon : il paie ce qu'il peut, le reste se règle autrement. */
+  const applyVoucher = (voucher: { code: string; balance: number }): boolean => {
+    const mode = modes.find((candidate) => candidate.kind === 'store_credit');
+    if (!mode) return false;
+    const covers = voucher.balance >= total;
+    const rest = modes.find((candidate) => !TILL_ONLY.includes(candidate.kind))?.code ?? 'cash';
+    setSplit(!covers);
+    setDrafts([
+      { code: mode.code, amount: covers ? '' : voucher.balance.toFixed(3), reference: voucher.code },
+      ...(covers ? [] : [{ code: rest, amount: '', reference: '' }]),
+    ]);
+    return true;
+  };
+
   return {
     parts,
+    applyVoucher,
     amountReceived,
     change,
     error,
@@ -168,7 +188,7 @@ export function PaymentPanel({ payment }: { payment: ReturnType<typeof usePaymen
                 <TextInput
                   accessibilityLabel={`Numéro du paiement ${part.label}`}
                   style={[input, { flex: 1, minWidth: 0 }]}
-                  placeholder="Numéro (facultatif)"
+                  placeholder={part.kind === 'store_credit' ? 'Code du bon' : 'Numéro (facultatif)'}
                   value={draft.reference}
                   onChangeText={(reference) => view.update(draft.code, { reference })}
                   maxLength={60}

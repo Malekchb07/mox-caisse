@@ -1,9 +1,10 @@
-import { PaymentMode, returnAmount } from '@caisse/types';
+import { PaymentMode, PaymentPart, returnAmount } from '@caisse/types';
 import { FormEvent, useEffect, useState } from 'react';
 
-import { useAuth } from '../auth/AuthContext';
+import { useAuth, useWorkspace } from '../auth/AuthContext';
 import { refundSale, Sale } from '../lib/api';
 import { getPosConfig } from '../lib/pos-api';
+import { PrintCode } from './PrintCode';
 import { errorMessage, formatQuantity, formatTnd, newId, quantityStep } from '../lib/quantity';
 
 /** Retour d'une partie ou de la totalité d'une vente. */
@@ -17,6 +18,8 @@ export function ReturnDialog({
   onDone: () => void;
 }) {
   const { token } = useAuth();
+  const { company } = useWorkspace();
+  const [credit, setCredit] = useState<PaymentPart | null>(null);
   // Un même formulaire renvoyé après une coupure ne rembourse qu'une fois.
   const [id] = useState(newId);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
@@ -51,7 +54,7 @@ export function ReturnDialog({
     setSaving(true);
     setError('');
     try {
-      await refundSale(token, sale.id, {
+      const saved = await refundSale(token, sale.id, {
         id,
         reason: reason.trim(),
         lines: lines.map(({ item, quantity }) => ({
@@ -61,12 +64,34 @@ export function ReturnDialog({
         })),
         ...(paymentCode ? { paymentCode } : {}),
       });
-      onDone();
+      const given = saved.refunds
+        ?.find((refund) => refund.id === id)
+        ?.payments.find((part) => part.kind === 'store_credit');
+      if (given?.reference) setCredit(given);
+      else onDone();
     } catch (failure) {
       setError(errorMessage(failure, 'Impossible d’enregistrer le retour.'));
       setSaving(false);
     }
   };
+
+  if (credit) {
+    return (
+      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Crédit magasin">
+        <div className="product-modal">
+          <h2>Crédit magasin de {formatTnd(credit.amount)}</h2>
+          <p>
+            Code du bon : <strong>{credit.reference}</strong>{' '}
+            <PrintCode title={`Bon de ${formatTnd(credit.amount)}`} lines={[company.name, 'Crédit magasin']} code={credit.reference!} />
+          </p>
+          <p className="muted">Remettez ce code au client. Il figure aussi sur le ticket de retour et dans « Fidélité ».</p>
+          <div className="modal-actions">
+            <button type="button" className="primary-button" onClick={onDone}>Terminer</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Retour d’articles">

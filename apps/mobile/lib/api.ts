@@ -1,6 +1,8 @@
 import Constants from 'expo-constants';
 import { useSettingsStore } from '../src/state/settingsStore';
 import type {
+  CustomerLoyalty,
+  VoucherView,
   DiningTableEvent,
   FiscalTicket,
   FiscalTicketRef,
@@ -465,6 +467,30 @@ export async function refundSale(
   if (!response.ok) throw await readApiError(response, 'Impossible de rembourser la vente.');
   return response.json() as Promise<SaleResponse>;
 }
+
+async function loyaltyRequest<T>(path: string, token: string, body?: unknown): Promise<T> {
+  const response = await fetchApi(`/loyalty${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Fidélité indisponible.');
+  return response.json() as Promise<T>;
+}
+
+export const getCustomerLoyalty = (clientId: number, token: string) =>
+  loyaltyRequest<CustomerLoyalty>(`/customers/${clientId}`, token);
+export const getVoucher = (code: string, token: string) =>
+  loyaltyRequest<VoucherView>(`/vouchers/by-code/${encodeURIComponent(code)}`, token);
+export const convertLoyaltyPoints = (
+  clientId: number,
+  input: { id: string; count: number },
+  token: string,
+) => loyaltyRequest<VoucherView>(`/customers/${clientId}/convert`, token, input);
+export const addLoyaltyCard = (clientId: number, number: string, token: string) =>
+  loyaltyRequest<{ number: string }>(`/customers/${clientId}/cards`, token, { number });
+export const addSubscriptionVisit = (id: string, visitId: string, token: string) =>
+  loyaltyRequest<unknown>(`/subscriptions/${encodeURIComponent(id)}/visits`, token, { id: visitId });
 
 export async function getClients(token: string): Promise<Client[]> {
   const response = await fetchApi('/customers', {

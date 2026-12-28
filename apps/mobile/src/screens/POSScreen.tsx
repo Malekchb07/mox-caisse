@@ -19,10 +19,15 @@ import {
   BUSINESS_TYPE_LABELS,
   decodeScaleBarcode,
   findScaleProduct,
+  isValidEan13,
   scaleQuantity,
+  VOUCHER_PREFIX,
+  VOUCHER_STATE_LABELS,
+  type VoucherView,
 } from '@caisse/types';
 
 import ClientPickerModal from '../components/ClientPickerModal';
+import { LoyaltyPanel } from '../components/LoyaltyPanel';
 import { PaymentPanel, usePayment } from '../components/PaymentPanel';
 import ReceiptModal from '../components/ReceiptModal';
 import { Badge, Chip, EmptyState, FilterChips, Line, QtyStepper } from '../components/ui';
@@ -43,7 +48,7 @@ import {
   sellingPrice,
   UNIT_SYMBOLS,
 } from '../utils/format';
-import { createTrainingTicket, deviceRegisterId, getProductImageUrl } from '../../lib/api';
+import { createTrainingTicket, deviceRegisterId, getProductImageUrl, getVoucher } from '../../lib/api';
 import { printSaleReceipt } from '../printing/printReceipt';
 import { usePosConfigStore } from '../state/posConfigStore';
 import { useSettingsStore } from '../state/settingsStore';
@@ -67,6 +72,8 @@ export default function POSScreen() {
   const [cartOpen, setCartOpen] = useState(false);
   const [discountMode, setDiscountMode] = useState<'TND' | '%'>('TND');
   const [discountInput, setDiscountInput] = useState('');
+  /** La remise vient de l'abonnement du client : elle part avec lui. */
+  const [memberDiscount, setMemberDiscount] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastSale, setLastSale] = useState<SaleRecord | null>(null);
   const trainingMode = useSettingsStore((state) => state.trainingMode);
@@ -140,7 +147,7 @@ export default function POSScreen() {
 
   const total = round3(Math.max(0, subtotal - discount));
   const payment = usePayment(total, client);
-  const { quickKeys, scaleFormats } = usePosConfigStore((state) => state.config);
+  const { quickKeys, scaleFormats, loyalty } = usePosConfigStore((state) => state.config);
   const quickProducts = quickKeys.flatMap((key) => {
     const product = products.find((candidate) => candidate.id === key.productId);
     return product ? [{ key, product }] : [];
@@ -246,13 +253,65 @@ export default function POSScreen() {
     return true;
   };
 
+  const chooseClient = (next: Client | null) => {
+    if (memberDiscount && next?.id !== client?.id) {
+      setDiscountInput('');
+      setMemberDiscount(false);
+    }
+    setClient(next);
+  };
+
+  const applyVoucher = (voucher: VoucherView) => {
+    if (voucher.state !== 'open') {
+      Alert.alert('Bon d’achat', `Ce bon n’est plus utilisable (${VOUCHER_STATE_LABELS[voucher.state].toLowerCase()}).`);
+    } else if (!(total > 0)) {
+      Alert.alert('Bon d’achat', 'Ajoutez d’abord les articles, puis présentez le bon.');
+    } else if (!payment.applyVoucher(voucher)) {
+      Alert.alert('Bon d’achat', 'Le mode « Bon d’achat » est désactivé dans les réglages de caisse.');
+    }
+  };
+
+  const scanVoucher = async (code: string) => {
+    try {
+      if (token) applyVoucher(await getVoucher(code, token));
+    } catch (error) {
+      Alert.alert('Bon d’achat', error instanceof Error ? error.message : 'Bon introuvable.');
+    }
+  };
+
+  /** Le bon est vérifié au moment de payer : deux caisses ne le dépensent pas deux fois. */
+  const checkVoucher = async (): Promise<string | null> => {
+    const part = payment.parts.find((candidate) => candidate.kind === 'store_credit');
+    if (!part || !token) return null;
+    try {
+      const voucher = await getVoucher(part.reference ?? '', token);
+      if (voucher.state !== 'open') {
+        return `Ce bon n’est plus utilisable (${VOUCHER_STATE_LABELS[voucher.state].toLowerCase()}).`;
+      }
+      return part.amount > voucher.balance
+        ? `Il ne reste que ${formatTND(voucher.balance)} sur ce bon.`
+        : null;
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Un bon demande une connexion au serveur.';
+    }
+  };
+
   const handleSearchSubmit = () => {
     const barcode = search.trim();
     if (!barcode) return;
     const match = products.find((product) => product.barcode === barcode);
+    const holder = clients.find((candidate) =>
+      candidate.cards?.includes(barcode.toUpperCase()),
+    );
     if (match) {
       addToCart(match);
       setSearch('');
+    } else if (holder) {
+      chooseClient(holder);
+      setSearch('');
+    } else if (barcode.startsWith(VOUCHER_PREFIX) && isValidEan13(barcode)) {
+      setSearch('');
+      void scanVoucher(barcode);
     } else if (addScaleLabel(barcode)) setSearch('');
   };
 
@@ -260,6 +319,7 @@ export default function POSScreen() {
     setCart([]);
     setClient(null);
     setDiscountInput('');
+    setMemberDiscount(false);
     payment.reset();
   };
 
@@ -296,7 +356,18 @@ export default function POSScreen() {
       return;
     }
 
+    if (!client && cart.some((item) => loyalty.subscriptionProductIds.includes(item.id))) {
+      Alert.alert('Abonnement', 'Choisissez le client à qui vendre cet abonnement.');
+      return;
+    }
+
     setSubmitting(true);
+    const voucherProblem = trainingMode ? null : await checkVoucher();
+    if (voucherProblem) {
+      setSubmitting(false);
+      Alert.alert('Bon d’achat', voucherProblem);
+      return;
+    }
     const sale: SaleRecord = {
       id: createSaleId(),
       customer: client?.name ?? 'Client comptoir',
@@ -528,6 +599,19 @@ export default function POSScreen() {
               {client ? `👤  ${client.name}` : '👤  Client de passage · Choisir'}
             </Text>
           </TouchableOpacity>
+          {client ? (
+            <LoyaltyPanel
+              key={client.id}
+              client={client}
+              onVoucher={applyVoucher}
+              onDiscount={(rate) => {
+                if (discountInput) return;
+                setDiscountMode('%');
+                setDiscountInput(String(rate));
+                setMemberDiscount(true);
+              }}
+            />
+          ) : null}
         </View>
 
         <View style={{ marginTop: 14 }}>
@@ -548,7 +632,10 @@ export default function POSScreen() {
               }}
               placeholder="0"
               value={discountInput}
-              onChangeText={setDiscountInput}
+              onChangeText={(value) => {
+                setDiscountInput(value);
+                setMemberDiscount(false);
+              }}
               keyboardType="decimal-pad"
             />
             <Chip
@@ -1009,7 +1096,7 @@ export default function POSScreen() {
         clients={clients}
         onClose={() => setPickerOpen(false)}
         onSelect={(selectedClient) => {
-          setClient(selectedClient);
+          chooseClient(selectedClient);
           setPickerOpen(false);
         }}
       />

@@ -76,6 +76,9 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
               <NavLink to="/selling" className={({ isActive }) => (isActive ? 'active' : '')}>
                 <span>⇧</span> Clients & factures
               </NavLink>
+              <NavLink to="/loyalty" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>★</span> Fidélité
+              </NavLink>
               <NavLink to="/purchases" className={({ isActive }) => (isActive ? 'active' : '')}>
                 <span>⇩</span> Achats & fournisseurs
               </NavLink>

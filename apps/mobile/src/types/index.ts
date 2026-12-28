@@ -91,6 +91,8 @@ export type Client = {
   /** Ce que le client doit déjà, et la dette acceptée au plus (null : pas de plafond). */
   balance?: number;
   creditLimit?: number | null;
+  /** Numéros de ses cartes de fidélité. */
+  cards?: string[];
 };
 
 export type DiningTable = DiningTableEvent;

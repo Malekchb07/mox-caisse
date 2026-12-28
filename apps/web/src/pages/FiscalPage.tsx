@@ -63,6 +63,7 @@ const AUDIT_LABELS: Record<string, string> = {
   fiscal_identity_changed: 'Identité fiscale modifiée',
   fiscal_device_changed: 'Module fiscal / caisse modifié',
   late_offline_sale: 'Vente hors ligne synchronisée en retard',
+  late_voucher_conflict: 'Bon d’achat déjà utilisé, vente hors ligne gardée',
   offline_price_override: 'Prix hors ligne validé par un responsable',
   transmission_failure: 'Échec de transmission',
   transmission_outage_started: 'Liaison avec la plateforme interrompue',

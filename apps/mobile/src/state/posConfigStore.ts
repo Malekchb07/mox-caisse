@@ -9,6 +9,7 @@ const DEFAULT_CONFIG: PosConfig = {
   ),
   quickKeys: [],
   scaleFormats: [],
+  loyalty: { isActive: false, subscriptionProductIds: [] },
 };
 
 const storageKey = (branchId: string) => `caisse.pos-config.v1.${branchId}`;

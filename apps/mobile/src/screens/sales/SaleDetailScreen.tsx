@@ -45,9 +45,17 @@ export default function SaleDetailScreen() {
   const cancelled = sale.status === 'cancelled';
 
   const submitReturn = async (input: RefundPayload) => {
-    await refundSale(sale.id, input);
+    const saved = await refundSale(sale.id, input);
     setReturning(false);
-    Alert.alert('Retour enregistré', 'Le remboursement et le stock sont tracés.');
+    const credit = saved.refunds
+      ?.find((refund) => refund.id === input.id)
+      ?.payments.find((part) => part.kind === 'store_credit');
+    Alert.alert(
+      'Retour enregistré',
+      credit?.reference
+        ? `Crédit magasin de ${formatTND(credit.amount)}. Code du bon à remettre au client : ${credit.reference}`
+        : 'Le remboursement et le stock sont tracés.',
+    );
   };
 
   const share = () => Share.share({ message: buildReceiptText(sale, workspace.company.name) });
