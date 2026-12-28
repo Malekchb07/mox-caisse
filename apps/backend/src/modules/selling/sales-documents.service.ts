@@ -672,14 +672,14 @@ export class SalesDocumentsService {
     const settled = settledMillimes(document);
     const owed = isCustomerDebit(document.type) || isCustomerCredit(document.type);
     const links = (records: Array<Prisma.SalesDocumentGetPayload<{ select: typeof linkSelect }>>) =>
-      [...new Map(records.map((record) => [record.id, record])).values()].map(
-        (record): SalesDocumentLink => ({
+      [...new Map(records.map((record) => [record.id, record])).values()]
+        .map((record): SalesDocumentLink => ({
           id: record.id,
           type: record.type,
           status: record.status,
           reference: salesReference(record),
-        }),
-      );
+        }))
+        .sort((left, right) => left.reference.localeCompare(right.reference));
     const vat = new Map<number, { base: number; vat: number }>();
     const items = document.items.map((item) => {
       const row = vat.get(item.vatRate) ?? { base: 0, vat: 0 };

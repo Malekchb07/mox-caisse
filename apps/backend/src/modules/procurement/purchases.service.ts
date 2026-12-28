@@ -608,12 +608,12 @@ export class PurchasesService implements OnModuleInit {
     const owed = document.type === 'invoice' || document.type === 'credit_note';
     const status = document.status as PurchaseStatus;
     const links = (records: Array<Omit<PurchaseLink, 'reference'> & { number: number | null }>) =>
-      [...new Map(records.map((record) => [record.id, record])).values()].map(
-        ({ number, ...record }) => ({
+      [...new Map(records.map((record) => [record.id, record])).values()]
+        .map(({ number, ...record }) => ({
           ...record,
           reference: purchaseReference({ type: record.type, number }),
-        }),
-      );
+        }))
+        .sort((left, right) => left.reference.localeCompare(right.reference));
     const items = document.items.map((item) => ({
       id: item.id,
       productId: item.productId,
