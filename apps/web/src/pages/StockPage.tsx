@@ -4,7 +4,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
 import { BackofficeLayout } from '../components/BackofficeLayout';
 import { AdminBranch, getAdminBranches, getProducts, Product } from '../lib/api';
-import { errorMessage, formatQuantity, formatTnd, quantityStep } from '../lib/quantity';
+import { errorMessage, formatQuantity, formatTnd, newId, quantityStep } from '../lib/quantity';
 import {
   createStockDocument,
   deleteStockCountLine,
@@ -462,16 +462,6 @@ function DocumentsTab({ token, warehouses, products, onError }: SharedProps) {
       </section>
     </>
   );
-}
-
-function newId(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  // randomUUID n'existe pas sur une adresse http du réseau local.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
 function CountsTab({ token, warehouses, products, onError }: SharedProps) {

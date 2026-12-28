@@ -1,4 +1,5 @@
 import type {
+  CashCountLine,
   BusinessType,
   FiscalTicket,
   FiscalTicketRef,
@@ -57,11 +58,13 @@ export type CashSession = {
   closingCash: number | null;
   expectedCash: number;
   difference: number | null;
+  closingCount: CashCountLine[] | null;
+  safeDeposit: number | null;
   openedAt: string;
   closedAt: string | null;
   openedBy: { id: string; firstName: string | null; lastName: string | null; email: string };
   summary: {
-    payments: Array<{ method: string; count: number; amount: number }>;
+    payments: Array<{ method: string; label: string; count: number; amount: number }>;
     cashRefunds: { count: number; amount: number };
   } | null;
   movements: Array<{
@@ -181,6 +184,8 @@ export type TaxBreakdownEntry = {
 
 export type PaymentBreakdownEntry = {
   method: string;
+  /** Nom du mode ; absent des rapports antérieurs au paiement mixte. */
+  label?: string;
   salesMillimes: number;
   refundsMillimes: number;
   netMillimes: number;
@@ -457,10 +462,14 @@ export const createCashMovement = (
     },
   );
 
-export const closeCashSession = (token: string, sessionId: string, closingCash: number) =>
+export const closeCashSession = (
+  token: string,
+  sessionId: string,
+  input: { closingCash?: number; count?: CashCountLine[]; safeDeposit?: number },
+) =>
   apiRequest<CashSession>(`/cash-register/sessions/${encodeURIComponent(sessionId)}/close`, token, {
     method: 'POST',
-    body: JSON.stringify({ closingCash }),
+    body: JSON.stringify(input),
   });
 
 export const getSuppliers = (token: string) => apiRequest<Supplier[]>('/suppliers', token);
@@ -561,10 +570,16 @@ export async function getSales(token: string): Promise<Sale[]> {
   return allSales;
 }
 
-export const refundSale = (token: string, id: string, reason: string) =>
+export type RefundInput = {
+  id: string;
+  reason: string;
+  lines: Array<{ itemId: string; quantity: number; restock: boolean }>;
+  paymentCode?: string;
+};
+export const refundSale = (token: string, id: string, input: RefundInput) =>
   apiRequest<Sale>(`/sales/${encodeURIComponent(id)}/refunds`, token, {
     method: 'POST',
-    body: JSON.stringify({ reason }),
+    body: JSON.stringify(input),
   });
 
 export const getAdminUsers = (token: string) => apiRequest<AdminUser[]>('/users', token);

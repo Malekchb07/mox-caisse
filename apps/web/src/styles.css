@@ -1204,3 +1204,16 @@ tbody tr:last-child td {
   align-items: end;
   margin-top: 13px;
 }
+
+.denomination-grid {
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  margin-top: 13px;
+}
+
+td .text-button + .text-button {
+  margin-left: 12px;
+}
+
+.stock-line + button {
+  margin-top: 13px;
+}

@@ -5,7 +5,6 @@ import { BackofficeLayout } from '../components/BackofficeLayout';
 import { useAuth, useWorkspace } from '../auth/AuthContext';
 import {
   CashSession,
-  closeCashSession,
   createCashMovement,
   createPurchase,
   createSupplier,
@@ -20,6 +19,7 @@ import {
   receivePurchase,
   Supplier,
 } from '../lib/api';
+import { DrawerClosing, SafePanel } from '../components/DrawerPanels';
 import { quantityStep } from '../lib/quantity';
 
 const money = new Intl.NumberFormat('fr-TN', {
@@ -33,12 +33,6 @@ const dateTime = new Intl.DateTimeFormat('fr-TN', { dateStyle: 'medium', timeSty
 type PurchaseLineDraft = { productId: string; quantity: string; unitCost: string };
 const emptyPurchaseLine = (): PurchaseLineDraft => ({ productId: '', quantity: '1', unitCost: '' });
 
-const SESSION_METHOD_LABELS: Record<string, string> = {
-  cash: 'Espèces',
-  card: 'Carte',
-  mobile: 'Paiement mobile',
-};
-
 export function OperationsPage() {
   const { token } = useAuth();
   const workspace = useWorkspace();
@@ -49,7 +43,6 @@ export function OperationsPage() {
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [openingFloat, setOpeningFloat] = useState('0');
-  const [closingCash, setClosingCash] = useState('');
   const [movementType, setMovementType] = useState<'cash_in' | 'cash_out'>('cash_in');
   const [movementAmount, setMovementAmount] = useState('');
   const [movementReason, setMovementReason] = useState('');
@@ -137,15 +130,6 @@ export function OperationsPage() {
       setMovementAmount('');
       setMovementReason('');
     }, 'Mouvement de caisse enregistré.');
-  };
-
-  const handleCloseSession = (event: FormEvent) => {
-    event.preventDefault();
-    if (!session) return;
-    void runAction(async () => {
-      await closeCashSession(token, session.id, Number(closingCash));
-      setClosingCash('');
-    }, 'Session clôturée et rapprochée.');
   };
 
   const handleCreateSupplier = (event: FormEvent) => {
@@ -288,8 +272,8 @@ export function OperationsPage() {
             {session.summary ? (
               <div className="metric-row">
                 {session.summary.payments.map((row) => (
-                  <article className="metric-card" key={row.method}>
-                    <span>{SESSION_METHOD_LABELS[row.method] ?? row.method}</span>
+                  <article className="metric-card" key={`${row.method}-${row.label}`}>
+                    <span>{row.label}</span>
                     <strong>{money.format(row.amount)}</strong>
                     <small>{row.count} encaissement(s)</small>
                   </article>
@@ -341,29 +325,7 @@ export function OperationsPage() {
                 Enregistrer le mouvement
               </button>
             </form>
-            <form className="product-form" onSubmit={handleCloseSession}>
-              <h3>Clôture et rapprochement</h3>
-              <div className="form-grid">
-                <label>
-                  Espèces comptées (TND)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.001"
-                    required
-                    value={closingCash}
-                    onChange={(event) => setClosingCash(event.target.value)}
-                  />
-                </label>
-              </div>
-              <p className="muted">
-                Écart calculé :{' '}
-                {closingCash ? money.format(Number(closingCash) - session.expectedCash) : '—'}
-              </p>
-              <button type="submit" className="primary-button" disabled={saving}>
-                Clôturer la session
-              </button>
-            </form>
+            <DrawerClosing key={session.id} token={token} session={session} saving={saving} runAction={runAction} />
             <div className="table-scroll">
               <table>
                 <thead>
@@ -397,6 +359,8 @@ export function OperationsPage() {
           </>
         )}
       </section>
+
+      <SafePanel token={token} session={session} saving={saving} runAction={runAction} />
 
       <section className="panel">
         <div className="panel-heading">
@@ -635,6 +599,7 @@ export function OperationsPage() {
                 <th>Attendu</th>
                 <th>Compté</th>
                 <th>Écart</th>
+                <th>Versé au coffre</th>
               </tr>
             </thead>
             <tbody>
@@ -649,11 +614,12 @@ export function OperationsPage() {
                     <td>{money.format(item.expectedCash)}</td>
                     <td>{item.closingCash === null ? '—' : money.format(item.closingCash)}</td>
                     <td>{item.difference === null ? '—' : money.format(item.difference)}</td>
+                    <td>{item.safeDeposit === null ? '—' : money.format(item.safeDeposit)}</td>
                   </tr>
                 ))}
               {!sessionHistory.some((item) => item.status === 'closed') ? (
                 <tr>
-                  <td colSpan={6}>Aucune session clôturée.</td>
+                  <td colSpan={7}>Aucune session clôturée.</td>
                 </tr>
               ) : null}
             </tbody>
