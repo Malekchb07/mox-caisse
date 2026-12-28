@@ -244,9 +244,54 @@ Vérifié par `apps/backend/test/loyalty.integration.test.js`.
 Non couvert : la vente de cartes cadeaux, les bons et abonnements à
 l'encaissement des tables, et la réservation d'un bon hors ligne.
 
-### Lot 7 — E-commerce et logistique
+### Lot 7 — E-commerce et logistique (réalisé le 28/12/2026)
 
 - Commandes en ligne, préparation, expédition, chauffeurs et véhicules.
+
+**Terminé quand** : cinq clients qui commandent en même temps les trois derniers
+articles n'en obtiennent que trois, et une commande n'est encaissée qu'une fois,
+avec un ticket fiscal.
+
+Vérifié par `apps/backend/test/orders.integration.test.js`.
+
+- **Boutique publique** : `/boutique/<adresse>`, fermée au départ. Elle ne s'ouvre
+  qu'avec l'adresse et le téléphone du vendeur, des conditions de vente et une
+  remise possible. Le client voit le total et les frais avant de confirmer, accepte
+  les conditions, puis suit sa commande par un lien secret. Il peut l'annuler
+  jusqu'à sa préparation.
+- **Prix et stock** : ceux du magasin, promotions comprises. Un prix qui change
+  pendant la commande oblige à revérifier. Les articles déjà commandés ne sont
+  plus proposés en ligne.
+- **Autres commandes** : téléphone, message ou comptoir, saisies par l'équipe.
+- **Préparation** : la marchandise passe au dépôt « Commandes prêtes », que la
+  caisse ne vend pas. Un manquant réduit le total.
+- **Encaissement** : le ticket fiscal est émis au paiement, au retrait, au retour du
+  livreur ou d'avance. Une commande payée ne s'annule qu'après un retour complet.
+- **Tournées** : chauffeur, véhicule, feuille de route et bons de livraison à
+  imprimer. Une commande non livrée revient dans les commandes prêtes.
+- **Caisse mobile** : onglet « Commandes » pour accepter, préparer et encaisser.
+  Il demande une connexion.
+- **Abus** : trois commandes sans réponse par téléphone, soixante par heure et par
+  boutique.
+- **Mise à jour d'une base existante** : `prisma db push` ajoute neuf tables et deux
+  champs aux articles ; rien n'est converti et aucun article n'est mis en ligne.
+
+Conditions de vente proposées d'après la
+[loi 2000-83](https://www.cmf.tn/sites/default/files/pdfs/reglementation/textes-reference/loi_2000-83_090800_fr.pdf),
+articles 25 à 36 ; le commerçant doit les relire et les compléter.
+
+À confirmer avec un expert-comptable :
+
+- le moment du ticket pour une livraison payée au livreur : il est émis quand
+  l'équipe enregistre le paiement ;
+- la TVA des frais de livraison, réglée à 19 % au départ ;
+- les mentions du bon de livraison ou de la facture qui accompagne la marchandise ;
+- la protection des données des clients (loi 2004-63), qui n'a pas été étudiée.
+
+Non couvert : le paiement en ligne, l'envoi automatique de messages (lot 8), une
+application pour le livreur, les sociétés de livraison et le refus d'une partie
+des articles à la porte (à traiter par un retour). Une installation Windows locale
+n'est pas visible depuis Internet : la boutique demande la version en ligne.
 
 ### Lot 8 — Exploitation
 

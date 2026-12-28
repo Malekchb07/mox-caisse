@@ -16,6 +16,9 @@ import { ProductsPage } from './pages/ProductsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SalesPage } from './pages/SalesPage';
 import { LoyaltyPage } from './pages/LoyaltyPage';
+import { OrdersPage } from './pages/OrdersPage';
+import { ShopOrderPage } from './pages/ShopOrderPage';
+import { ShopPage } from './pages/ShopPage';
 import { SellingPage } from './pages/SellingPage';
 import { WireframePage } from './pages/WireframePage';
 
@@ -128,6 +131,17 @@ export const router = createBrowserRouter([
       </RequireAuth>
     ),
   },
+  {
+    path: '/orders',
+    element: (
+      <RequireAuth>
+        <OrdersPage />
+      </RequireAuth>
+    ),
+  },
+  // Boutique ouverte au public, sans connexion.
+  { path: '/boutique/:slug', element: <ShopPage /> },
+  { path: '/boutique/:slug/commande/:token', element: <ShopOrderPage /> },
   {
     path: '/loyalty',
     element: (

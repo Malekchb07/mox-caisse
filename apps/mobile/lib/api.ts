@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { useSettingsStore } from '../src/state/settingsStore';
 import type {
   CustomerLoyalty,
+  OrderView,
   VoucherView,
   DiningTableEvent,
   FiscalTicket,
@@ -491,6 +492,23 @@ export const addLoyaltyCard = (clientId: number, number: string, token: string) 
   loyaltyRequest<{ number: string }>(`/customers/${clientId}/cards`, token, { number });
 export const addSubscriptionVisit = (id: string, visitId: string, token: string) =>
   loyaltyRequest<unknown>(`/subscriptions/${encodeURIComponent(id)}/visits`, token, { id: visitId });
+
+async function ordersRequest<T>(path: string, token: string, body?: object): Promise<T> {
+  const response = await fetchApi(`/orders${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw await readApiError(response, 'Commandes indisponibles.');
+  return response.json() as Promise<T>;
+}
+
+export type OrderAction = 'accept' | 'prepare' | 'pay' | 'deliver';
+export const getOpenOrders = (token: string) => ordersRequest<OrderView[]>('?status=open', token);
+export const getNewOrderCount = async (token: string) =>
+  (await ordersRequest<{ new: number }>('/summary', token)).new;
+export const orderAction = (id: string, action: OrderAction, body: object, token: string) =>
+  ordersRequest<OrderView>(`/${encodeURIComponent(id)}/${action}`, token, body);
 
 export async function getClients(token: string): Promise<Client[]> {
   const response = await fetchApi('/customers', {

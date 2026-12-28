@@ -3,12 +3,14 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { WorkspaceModule } from '@caisse/types';
 import { Text } from 'react-native';
 
-import { useWorkspace } from '../context/AuthContext';
+import { useAuth, useWorkspace } from '../context/AuthContext';
+import { useNewOrders } from '../hooks/useNewOrders';
 import BackofficeHomeScreen from '../screens/backoffice/BackofficeHomeScreen';
 import ClientFormScreen from '../screens/clients/ClientFormScreen';
 import ClientsListScreen from '../screens/clients/ClientsListScreen';
 import HospitalityFloorScreen from '../screens/hospitality/HospitalityFloorScreen';
 import KitchenDisplayScreen from '../screens/kitchen/KitchenDisplayScreen';
+import OrdersScreen from '../screens/orders/OrdersScreen';
 import POSScreen from '../screens/POSScreen';
 import ProductFormScreen from '../screens/products/ProductFormScreen';
 import ProductsListScreen from '../screens/products/ProductsListScreen';
@@ -75,6 +77,7 @@ const icons: Partial<Record<keyof MainTabParamList, string>> = {
   Backoffice: '🏢',
   ProductsStack: '📦',
   SalesStack: '🕘',
+  Orders: '🛵',
   Reports: '📊',
   ClientsStack: '👥',
   Settings: '⚙️',
@@ -86,8 +89,10 @@ function hasModule(modules: WorkspaceModule[], module: WorkspaceModule): boolean
 
 export default function MainTabNavigator() {
   const workspace = useWorkspace();
+  const { token } = useAuth();
   const { modules, posProfile, landingApp } = workspace;
   const showPos = hasModule(modules, 'pos.floor');
+  const newOrders = useNewOrders(token, showPos);
   const initialRouteName: keyof MainTabParamList =
     landingApp === 'kitchen'
       ? 'Kitchen'
@@ -111,6 +116,13 @@ export default function MainTabNavigator() {
           name="POS"
           component={posProfile === 'hospitality' ? HospitalityFloorScreen : POSScreen}
           options={{ title: posProfile === 'hospitality' ? 'Salle' : 'Caisse' }}
+        />
+      ) : null}
+      {showPos ? (
+        <Tab.Screen
+          name="Orders"
+          component={OrdersScreen}
+          options={{ title: 'Commandes', tabBarBadge: newOrders || undefined }}
         />
       ) : null}
       {hasModule(modules, 'kitchen.display') ? (

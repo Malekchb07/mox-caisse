@@ -2,13 +2,8 @@ import type { LoyaltyNotice } from '@caisse/types';
 import { useCallback, useEffect, useState } from 'react';
 
 import { getLoyaltyNotices, markNotified } from '../../lib/loyalty-api';
+import { international } from '../../lib/phone';
 import type { Shared } from './shared';
-
-/** Numéro international ; huit chiffres : un numéro tunisien. */
-const international = (phone: string) => {
-  const digits = phone.replace(/\D/g, '').replace(/^00/, '');
-  return digits.length === 8 ? `216${digits}` : digits;
-};
 
 export function NoticesTab(props: Shared) {
   const { token, fail } = props;
