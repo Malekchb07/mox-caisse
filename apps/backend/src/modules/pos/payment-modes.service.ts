@@ -124,12 +124,15 @@ export class PaymentModesService {
     const parts = requested.map((part) => {
       const mode = modes.get(part.code);
       if (!mode) throw new BadRequestException('Mode de paiement inconnu.');
+      // Le code d'un bon se saisit avec ou sans espaces.
+      const reference =
+        mode.kind === 'store_credit' ? part.reference?.replace(/\D/g, '') : part.reference?.trim();
       return {
         code: mode.code,
         label: mode.name,
         kind: mode.kind as PaymentKind,
         amount: part.amount,
-        ...(part.reference?.trim() ? { reference: part.reference.trim() } : {}),
+        ...(reference ? { reference } : {}),
       };
     });
     if (parts.length > 1 && parts.some((part) => toMillimes(part.amount) === 0)) {

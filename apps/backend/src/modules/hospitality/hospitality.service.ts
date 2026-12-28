@@ -368,6 +368,9 @@ export class HospitalityService {
         items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
       );
       const payment = await this.paymentModes.resolve(tx, scope.companyId, input, subtotal);
+      if (payment.parts.some((part) => part.kind === 'store_credit')) {
+        throw new BadRequestException('Un bon d’achat se prend à la caisse, pas à la table.');
+      }
       const sale = await tx.sale.create({
         data: {
           companyId: scope.companyId,

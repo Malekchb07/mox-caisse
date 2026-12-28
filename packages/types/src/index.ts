@@ -241,4 +241,5 @@ export * from './reports';
 export * from './pos';
 export * from './purchases';
 export * from './selling';
+export * from './loyalty';
 export * from './workspace';

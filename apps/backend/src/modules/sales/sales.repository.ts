@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { randomUUID } from 'node:crypto';
+
 import { PaymentPart, SaleEvent, SalePageEvent } from '@caisse/types';
 
 import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
@@ -17,6 +19,12 @@ import {
   TUNISIAN_VAT_RATES,
   toMillimes,
 } from '../fiscal/fiscal.math';
+import {
+  assertCreditRefund,
+  issueStoreCredit,
+  recordLoyaltyReturn,
+  recordLoyaltySale,
+} from '../loyalty/loyalty.sales';
 import { PaymentInput, PaymentModesService, toPaymentPart } from '../pos/payment-modes.service';
 import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -278,7 +286,8 @@ export class SalesRepository {
         actorUserId,
         input.registerId,
       );
-      if (now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS) {
+      const late = now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS;
+      if (late) {
         await this.fiscal.audit(
           tx,
           { companyId: input.companyId, branchId: input.branchId, userId: actorUserId },
@@ -314,6 +323,19 @@ export class SalesRepository {
         },
         payment.parts,
       );
+      const voucherAnomaly = await recordLoyaltySale(tx, created, payment.parts, {
+        userId: actorUserId,
+        late,
+      });
+      if (voucherAnomaly) {
+        await this.fiscal.audit(
+          tx,
+          { companyId: input.companyId, branchId: input.branchId, userId: actorUserId },
+          'late_voucher_conflict',
+          'warning',
+          { saleId: created.id, ticketNumber: fiscalTicket.ticketNumber, reason: voucherAnomaly },
+        );
+      }
       const payments = await this.paymentModes.record(tx, created, payment.parts, cashSessionId);
       const event = toSaleEvent({ ...created, payments }, [fiscalTicket]);
       await tx.syncOutbox.create({
@@ -503,7 +525,7 @@ export class SalesRepository {
 
       const { lines, totals, complete } = this.planReturn(existing, input.lines);
       const amount = totals.totalTtcMillimes / 1000;
-      const parts = input.paymentCode
+      const requestedParts = input.paymentCode
         ? await this.paymentModes.resolveParts(
             tx,
             companyId,
@@ -511,7 +533,15 @@ export class SalesRepository {
             amount,
           )
         : this.defaultRefundParts(existing, totals.totalTtcMillimes);
-      await assertRefundable(tx, existing, parts);
+      await assertRefundable(tx, existing, requestedParts);
+      const salePayments = existing.payments.map(toPaymentPart);
+      assertCreditRefund({ ...existing, payments: salePayments }, requestedParts);
+      const refundId = input.id ?? randomUUID();
+      const parts = await issueStoreCredit(
+        tx,
+        { id: refundId, companyId, customerId: existing.customerId, userId: actorUserId },
+        requestedParts,
+      );
       const cashAmount = parts
         .filter((part) => part.kind === 'cash')
         .reduce((sum, part) => sum + part.amount, 0);
@@ -522,7 +552,7 @@ export class SalesRepository {
         cashAmount > 0 ? await this.lockOpenSession(tx, { companyId, branchId }, registerId) : null;
       const refund = await tx.refund.create({
         data: {
-          ...(input.id ? { id: input.id } : {}),
+          id: refundId,
           saleId: existing.id,
           companyId,
           branchId,
@@ -589,6 +619,7 @@ export class SalesRepository {
         parts,
       );
       await creditInvoicedTicket(tx, companyId, refund.id, actorUserId);
+      await recordLoyaltyReturn(tx, { ...existing, payments: salePayments }, refund.id, actorUserId);
       const updated = await tx.sale.findUniqueOrThrow({
         where: { id: existing.id },
         include: saleInclude,
@@ -662,10 +693,11 @@ export class SalesRepository {
         refunded.set(part.code, (refunded.get(part.code) ?? 0) + toMillimes(part.amount));
       }
     }
-    // Ce qui est au compte du client s'efface avant de rendre de l'argent.
+    // Le compte du client, puis le bon, passent avant l'argent.
+    const rank = { account: 0, store_credit: 1 } as Record<string, number>;
     const paid = sale.payments
       .map(toPaymentPart)
-      .sort((left, right) => Number(right.kind === 'account') - Number(left.kind === 'account'));
+      .sort((left, right) => (rank[left.kind] ?? 2) - (rank[right.kind] ?? 2));
     let left = amountMillimes;
     const parts = paid.flatMap(({ reference: _reference, ...part }) => {
       const available = Math.max(0, toMillimes(part.amount) - (refunded.get(part.code) ?? 0));

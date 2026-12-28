@@ -173,6 +173,13 @@ model Company {
   salesDocuments     SalesDocument[]
   customerPayments   CustomerPayment[]
   customerPrices     CustomerPrice[]
+  loyaltyProgram     LoyaltyProgram?
+  loyaltyCards       LoyaltyCard[]
+  loyaltyEntries     LoyaltyEntry[]
+  vouchers           Voucher[]
+  subscriptionPlans  SubscriptionPlan[]
+  subscriptions      Subscription[]
+  loyaltyNotices     LoyaltyNoticeMark[]
 }
 
 model Product {
@@ -211,34 +218,41 @@ model Product {
   updatedAt             DateTime               @updatedAt
   salesDocumentItems    SalesDocumentItem[]
   customerPrices        CustomerPrice[]
+  subscriptionPlan      SubscriptionPlan?
 
   @@unique([companyId, barcode])
   @@index([companyId, category])
 }
 
 model Client {
-  id                Int               @id @default(autoincrement())
-  companyId         String
-  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name              String
-  phone             String?
-  email             String?
-  sales             Sale[]
-  address           String?
-  taxId             String?
-  paymentTermDays   Int?
+  id                 Int               @id @default(autoincrement())
+  companyId          String
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name               String
+  phone              String?
+  email              String?
+  sales              Sale[]
+  address            String?
+  taxId              String?
+  paymentTermDays    Int?
   /// Dette maximale acceptée (null : pas de plafond).
-  creditLimit       Float?
+  creditLimit        Float?
   /// Attestation de vente en suspension de TVA et son dernier jour de validité.
-  vatExemptionRef   String?
-  vatExemptionUntil String?
-  note              String?
-  isActive          Boolean           @default(true)
-  documents         SalesDocument[]
-  payments          CustomerPayment[]
-  prices            CustomerPrice[]
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
+  vatExemptionRef    String?
+  vatExemptionUntil  String?
+  note               String?
+  isActive           Boolean           @default(true)
+  documents          SalesDocument[]
+  payments           CustomerPayment[]
+  prices             CustomerPrice[]
+  /// Jour où le client a accepté de recevoir des messages (null : pas d'accord).
+  messagesConsentDay String?
+  loyaltyCards       LoyaltyCard[]
+  loyaltyEntries     LoyaltyEntry[]
+  vouchers           Voucher[]
+  subscriptions      Subscription[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@unique([companyId, phone])
   @@index([companyId, name])
@@ -384,6 +398,8 @@ enum PaymentMethod {
   other
   /// Mis au compte du client : aucun argent reçu.
   account
+  /// Bon de fidélité, bon offert ou crédit magasin, désigné par son code.
+  store_credit
   /// Vente réglée en plusieurs modes (jamais utilisé sur un paiement).
   mixed
 }
@@ -1537,4 +1553,166 @@ model CustomerPrice {
   createdAt  DateTime          @default(now())
 
   @@index([customerId])
+}
+
+/// Fidélité : une ligne par entreprise ; absente, rien n'est compté.
+model LoyaltyProgram {
+  companyId        String   @id
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  isActive         Boolean  @default(false)
+  amountPerPoint   Float
+  pointsPerVoucher Int
+  voucherValue     Float
+  voucherDays      Int?
+  pointsMonths     Int?
+  storeCreditDays  Int?
+  updatedAt        DateTime @updatedAt
+}
+
+model LoyaltyCard {
+  id         String   @id @default(uuid())
+  companyId  String
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customerId Int
+  customer   Client   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  number     String
+  createdAt  DateTime @default(now())
+
+  @@unique([companyId, number])
+  @@index([customerId])
+}
+
+enum LoyaltyEntryKind {
+  earn
+  return
+  convert
+  adjust
+}
+
+/// Journal des points : le solde est leur somme, moins les points expirés.
+model LoyaltyEntry {
+  id             String           @id @default(uuid())
+  companyId      String
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customerId     Int
+  customer       Client           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  kind           LoyaltyEntryKind
+  points         Int
+  /// Vente d'origine, et barème appliqué ce jour-là : un retour reprend au même prix.
+  saleId         String?
+  refundId       String?
+  voucherId      String?
+  amountPerPoint Float?
+  expiresDay     String?
+  note           String?
+  createdById    String
+  createdAt      DateTime         @default(now())
+
+  @@index([companyId, customerId, createdAt])
+  @@index([saleId])
+}
+
+enum VoucherKind {
+  reward
+  gift
+  credit
+}
+
+model Voucher {
+  id            String       @id @default(uuid())
+  companyId     String
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code          String
+  kind          VoucherKind
+  customerId    Int?
+  customer      Client?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  amount        Float
+  expiresDay    String?
+  /// Retour qui a donné ce crédit magasin.
+  refundId      String?
+  note          String?
+  uses          VoucherUse[]
+  createdById   String
+  createdByName String
+  createdAt     DateTime     @default(now())
+  cancelledAt   DateTime?
+  cancelledById String?
+
+  @@unique([companyId, code])
+  @@index([companyId, createdAt])
+  @@index([customerId])
+}
+
+model VoucherUse {
+  id        String   @id @default(uuid())
+  voucherId String
+  voucher   Voucher  @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  saleId    String   @unique
+  amount    Float
+  createdAt DateTime @default(now())
+
+  @@index([voucherId])
+}
+
+/// Un article devient un abonnement : le vendre l'ouvre au client.
+model SubscriptionPlan {
+  id            String         @id @default(uuid())
+  companyId     String
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  productId     Int            @unique
+  product       Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  durationDays  Int
+  uses          Int?
+  discountRate  Float?
+  isActive      Boolean        @default(true)
+  subscriptions Subscription[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([companyId])
+}
+
+/// Conditions recopiées à la vente : changer la formule ne change pas les abonnements vendus.
+model Subscription {
+  id           String            @id @default(uuid())
+  companyId    String
+  company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  planId       String?
+  plan         SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  customerId   Int?
+  customer     Client?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  saleItemId   String            @unique
+  name         String
+  quantity     Int
+  durationDays Int
+  usesPerUnit  Int?
+  discountRate Float?
+  startDay     String
+  visits       SubscriptionUse[]
+  createdAt    DateTime          @default(now())
+  cancelledAt  DateTime?
+
+  @@index([companyId, customerId])
+}
+
+model SubscriptionUse {
+  id             String       @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  createdById    String
+  createdAt      DateTime     @default(now())
+  cancelledAt    DateTime?
+
+  @@index([subscriptionId])
+}
+
+/// Client déjà prévenu pour cette occasion.
+model LoyaltyNoticeMark {
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  key         String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@id([companyId, key])
 }

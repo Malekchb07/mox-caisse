@@ -16,12 +16,25 @@ export class PosConfigService {
   ) {}
 
   async get(scope: Scope): Promise<PosConfig> {
-    const [paymentModes, quickKeys, scaleFormats] = await Promise.all([
+    const [paymentModes, quickKeys, scaleFormats, program, plans] = await Promise.all([
       this.paymentModes.list(scope.companyId, true),
       this.quickKeys(scope),
       this.scaleFormats(scope.companyId),
+      this.prisma.loyaltyProgram.findUnique({ where: { companyId: scope.companyId } }),
+      this.prisma.subscriptionPlan.findMany({
+        where: { companyId: scope.companyId, isActive: true },
+        select: { productId: true },
+      }),
     ]);
-    return { paymentModes, quickKeys, scaleFormats };
+    return {
+      paymentModes,
+      quickKeys,
+      scaleFormats,
+      loyalty: {
+        isActive: program?.isActive ?? false,
+        subscriptionProductIds: plans.map((plan) => plan.productId),
+      },
+    };
   }
 
   async saveQuickKeys(scope: Scope, keys: QuickKeyDto[]): Promise<QuickKey[]> {

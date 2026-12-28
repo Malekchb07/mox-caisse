@@ -147,6 +147,8 @@ export type CustomerAccountView = {
   /** Attestation de vente en suspension de TVA et dernier jour de validité. */
   vatExemptionRef: string | null;
   vatExemptionUntil: string | null;
+  /** Jour où le client a accepté de recevoir des messages ; null : pas d’accord. */
+  messagesConsentDay: string | null;
   note: string | null;
   isActive: boolean;
   /** Ce que le client nous doit ; négatif quand nous lui devons. */

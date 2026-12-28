@@ -1,7 +1,8 @@
 import type { ProductUnit } from './index';
+import type { PosLoyalty } from './loyalty';
 
 /** Nature d'un mode de paiement ; seules les espèces passent par le tiroir et rendent la monnaie. */
-export const PAYMENT_KINDS = ['cash', 'card', 'mobile', 'voucher', 'cheque', 'other', 'account'] as const;
+export const PAYMENT_KINDS = ['cash', 'card', 'mobile', 'voucher', 'cheque', 'other', 'account', 'store_credit'] as const;
 export type PaymentKind = (typeof PAYMENT_KINDS)[number];
 
 export const PAYMENT_KIND_LABELS: Record<PaymentKind | 'mixed', string> = {
@@ -12,6 +13,7 @@ export const PAYMENT_KIND_LABELS: Record<PaymentKind | 'mixed', string> = {
   cheque: 'Chèque',
   other: 'Autre',
   account: 'Crédit client',
+  store_credit: 'Bon d’achat',
   mixed: 'Plusieurs modes',
 };
 
@@ -135,6 +137,7 @@ export interface PosConfig {
   paymentModes: PaymentMode[];
   quickKeys: QuickKey[];
   scaleFormats: ScaleBarcodeFormat[];
+  loyalty: PosLoyalty;
 }
 
 export interface SaleReturnEvent {

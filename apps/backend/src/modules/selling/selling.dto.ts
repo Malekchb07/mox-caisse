@@ -70,6 +70,9 @@ export class SaveCustomerAccountDto {
   @EmptyToNull() @IsOptional() @Matches(DAY, { message: DAY_MESSAGE })
   vatExemptionUntil?: string | null;
 
+  @EmptyToNull() @IsOptional() @Matches(DAY, { message: DAY_MESSAGE })
+  messagesConsentDay?: string | null;
+
   @EmptyToNull() @IsOptional() @IsString() @MaxLength(500)
   note?: string | null;
 
