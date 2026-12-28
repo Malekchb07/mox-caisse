@@ -1,5 +1,7 @@
+import { PaymentKind, PAYMENT_KINDS } from '@caisse/types';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   ArrayUnique,
   IsArray,
@@ -13,6 +15,8 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+
+import { PaymentPartDto } from '../pos/pos.dto';
 
 export class HospitalityOrderItemDto {
   @Type(() => Number)
@@ -52,8 +56,16 @@ export class UpdateKitchenTicketDto {
 }
 
 export class CloseHospitalityOrderDto {
-  @IsIn(['cash', 'card', 'mobile'])
-  paymentMethod: 'cash' | 'card' | 'mobile' = 'cash';
+  @IsOptional()
+  @IsIn(PAYMENT_KINDS)
+  paymentMethod?: PaymentKind;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentPartDto)
+  payments?: PaymentPartDto[];
 
   @IsOptional()
   @Type(() => Number)

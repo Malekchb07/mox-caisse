@@ -1,3 +1,5 @@
+import type { PaymentKind, PaymentPart, SaleReturnEvent } from './pos';
+
 export type TenantId = string;
 export type UserId = string;
 export type BranchId = string;
@@ -32,11 +34,16 @@ export interface SaleEvent {
   discount: number;
   amount: number;
   currency: string;
-  paymentMethod: 'cash' | 'card' | 'mobile';
+  /** Nature du paiement, ou « mixed » quand la vente est réglée en plusieurs modes. */
+  paymentMethod: PaymentKind | 'mixed';
+  payments?: PaymentPart[];
   amountReceived?: number;
   change?: number;
   status: 'pending' | 'completed' | 'cancelled';
+  /** Présent quand toute la vente a été retournée ; `refunds` détaille chaque retour. */
   refund?: SaleRefundEvent;
+  refunds?: SaleReturnEvent[];
+  refundedAmount?: number;
   createdAt: string;
   items: SaleItemEvent[];
   /** Tickets fiscaux originaux liés à la vente (vente puis remboursement éventuel). */
@@ -98,12 +105,19 @@ export interface SalePageEvent {
 export type ProductUnit = 'piece' | 'kg' | 'litre' | 'metre';
 
 export interface SaleItemEvent {
+  id?: string;
   productId: number | null;
   productName: string;
   unitPrice: number;
   quantity: number;
   unit?: ProductUnit;
   lineTotal: number;
+  /** Total après répartition de la remise : base d'un retour. */
+  netTotal?: number;
+  returnedQuantity?: number;
+  /** Prix du catalogue quand la ligne a été vendue en promotion. */
+  listPrice?: number;
+  promotionName?: string;
   taxRate?: number;
 }
 
@@ -153,7 +167,9 @@ export interface PaymentEvent {
   companyId: CompanyId;
   branchId: BranchId;
   amount: number;
-  method: 'cash' | 'card' | 'mobile';
+  method: PaymentKind | 'mixed';
+  code?: string;
+  label?: string;
   status: 'pending' | 'approved' | 'rejected' | 'refunded';
   createdAt: string;
 }
@@ -221,4 +237,5 @@ export interface Branch {
   businessType?: string | null;
 }
 
+export * from './pos';
 export * from './workspace';

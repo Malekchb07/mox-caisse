@@ -160,6 +160,9 @@ model Company {
   warehouses      Warehouse[]
   stockDocuments  StockDocument[]
   stockCounts     StockCount[]
+  paymentModes    PaymentMode[]
+  promotions      Promotion[]
+  scaleFormats    ScaleBarcodeFormat[]
 }
 
 model Product {
@@ -181,6 +184,8 @@ model Product {
   stockLevels           StockLevel[]
   stockDocumentLines    StockDocumentLine[]
   stockCountLines       StockCountLine[]
+  promotionTargets      PromotionTarget[]
+  quickKeys             QuickKey[]
   /// Quantité totale tous dépôts confondus (null : article non suivi). Le détail
   /// est dans StockLevel ; seul StockService modifie les deux ensemble.
   stock                 Float?
@@ -240,6 +245,8 @@ model Branch {
   purchases          Purchase[]
   cashRegisters      CashRegister[]
   warehouses         Warehouse[]
+  quickKeys          QuickKey[]
+  safeMovements      SafeMovement[]
 }
 
 /// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
@@ -343,6 +350,11 @@ enum PaymentMethod {
   cash
   card
   mobile
+  voucher
+  cheque
+  other
+  /// Vente réglée en plusieurs modes (jamais utilisé sur un paiement).
+  mixed
 }
 
 enum PaymentStatus {
@@ -375,7 +387,7 @@ model Sale {
   recordedAt                DateTime          @default(now())
   items                     SaleItem[]
   payments                  Payment[]
-  refund                    Refund?
+  refunds                   Refund[]
   stockMovements            StockMovement[]
   hospitalityOrder          HospitalityOrder?
   createdAt                 DateTime          @default(now())
@@ -386,21 +398,28 @@ model Sale {
 }
 
 model SaleItem {
-  id                 String      @id @default(uuid())
+  id                 String       @id @default(uuid())
   saleId             String
-  sale               Sale        @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale               Sale         @relation(fields: [saleId], references: [id], onDelete: Cascade)
   productId          Int?
-  product            Product?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  product            Product?     @relation(fields: [productId], references: [id], onDelete: SetNull)
   productName        String
   unitPrice          Float
   quantity           Float
   lineTotal          Float
-  unit               ProductUnit @default(piece)
+  /// Total après répartition de la remise globale (null : vente antérieure aux retours partiels).
+  netTotal           Float?
+  /// Prix du catalogue et promotion appliquée, figés à la vente.
+  listPrice          Float?
+  promotionId        String?
+  promotionName      String?
+  refundItems        RefundItem[]
+  unit               ProductUnit  @default(piece)
   /// Coût moyen hors taxes au moment de la vente (null : inconnu).
   unitCost           Float?
   /// Taux de TVA appliqué au moment de la vente (instantané).
-  taxRate            Float       @default(19)
-  stockTrackedAtSale Boolean     @default(true)
+  taxRate            Float        @default(19)
+  stockTrackedAtSale Boolean      @default(true)
 
   @@index([saleId])
 }
@@ -425,6 +444,8 @@ model StockMovement {
   productName   String
   saleId        String?
   sale          Sale?               @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  /// Retour à l'origine du mouvement (une vente peut en avoir plusieurs).
+  refundId      String?
   purchaseId    String?
   purchase      Purchase?           @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
   userId        String?
@@ -440,7 +461,7 @@ model StockMovement {
   countId       String?
   unitCost      Float?
 
-  @@unique([saleId, productId, reason])
+  @@index([saleId, productId])
   @@index([companyId, productId, createdAt])
   @@index([companyId, reason, createdAt])
   @@index([userId])
@@ -457,6 +478,11 @@ model Payment {
   branch        Branch               @relation(fields: [branchId], references: [id])
   amount        Float
   method        PaymentMethod        @default(cash)
+  /// Mode de paiement de l'entreprise, figé à la vente (null : ancien paiement).
+  code          String?
+  label         String?
+  reference     String?
+  position      Int                  @default(0)
   status        PaymentStatus        @default(pending)
   cashSessionId String?
   cashSession   CashRegisterSession? @relation(fields: [cashSessionId], references: [id], onDelete: SetNull)
@@ -496,6 +522,10 @@ model CashRegisterSession {
   closingCash  Float?
   expectedCash Float?
   difference   Float?
+  /// Comptage par coupure : [{ value, count }].
+  closingCount Json?
+  /// Part du tiroir versée à la caisse centrale à la clôture.
+  safeDeposit  Float?
   openedAt     DateTime          @default(now())
   closedAt     DateTime?
   movements    CashMovement[]
@@ -576,21 +606,28 @@ model PurchaseItem {
 }
 
 model Refund {
-  id            String   @id @default(uuid())
-  saleId        String   @unique
-  sale          Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  id            String       @id @default(uuid())
+  saleId        String
+  sale          Sale         @relation(fields: [saleId], references: [id], onDelete: Restrict)
   companyId     String
-  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company       Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
   branchId      String
-  branch        Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  branch        Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
   amount        Float
   reason        String
   userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user          User         @relation(fields: [userId], references: [id], onDelete: Restrict)
   /// Session de caisse d'où l'argent est sorti (remboursement en espèces).
   cashSessionId String?
-  createdAt     DateTime @default(now())
+  /// Part rendue en espèces (null : ancien remboursement, tout le montant si une session est liée).
+  cashAmount    Float?
+  /// Modes de paiement rendus : [{ code, label, kind, amount }].
+  payments      Json         @default("[]")
+  items         RefundItem[]
+  createdAt     DateTime     @default(now())
 
+  @@index([saleId])
+  @@index([cashSessionId])
   @@index([companyId, branchId, createdAt])
   @@index([userId])
 }
@@ -811,16 +848,17 @@ enum ProductUnit {
 
 /// Famille d'articles, avec un niveau de sous-famille au plus.
 model ProductFamily {
-  id        String          @id @default(uuid())
-  companyId String
-  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  parentId  String?
-  parent    ProductFamily?  @relation("FamilyTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children  ProductFamily[] @relation("FamilyTree")
-  products  Product[]
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  id               String            @id @default(uuid())
+  companyId        String
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name             String
+  parentId         String?
+  parent           ProductFamily?    @relation("FamilyTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children         ProductFamily[]   @relation("FamilyTree")
+  products         Product[]
+  promotionTargets PromotionTarget[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@unique([companyId, name])
 }
@@ -939,4 +977,133 @@ model StockCountLine {
   countedAt        DateTime    @default(now())
 
   @@id([countId, productId])
+}
+
+/// Ligne d'un retour. La vente journalisée reste intacte : les quantités déjà
+/// retournées se lisent ici.
+model RefundItem {
+  id          String      @id @default(uuid())
+  refundId    String
+  refund      Refund      @relation(fields: [refundId], references: [id], onDelete: Cascade)
+  saleItemId  String
+  saleItem    SaleItem    @relation(fields: [saleItemId], references: [id], onDelete: Cascade)
+  productName String
+  unit        ProductUnit
+  quantity    Float
+  amount      Float
+  /// Faux pour un article abîmé, qui ne revient pas en stock.
+  restocked   Boolean     @default(true)
+
+  @@index([refundId])
+  @@index([saleItemId])
+}
+
+model PaymentMode {
+  id        String        @id @default(uuid())
+  companyId String
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code      String
+  name      String
+  kind      PaymentMethod
+  isActive  Boolean       @default(true)
+  position  Int           @default(0)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@unique([companyId, code])
+}
+
+enum PromotionType {
+  /// Pourcentage de remise.
+  percent
+  /// Montant déduit du prix unitaire.
+  amount
+  /// Prix unitaire pendant la promotion.
+  price
+}
+
+/// Promotion datée. Sans cible, elle s'applique à tous les articles.
+model Promotion {
+  id        String            @id @default(uuid())
+  companyId String
+  company   Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  type      PromotionType
+  value     Float
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean           @default(true)
+  targets   PromotionTarget[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([companyId, endsAt])
+}
+
+model PromotionTarget {
+  id          String         @id @default(uuid())
+  promotionId String
+  promotion   Promotion      @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  productId   Int?
+  product     Product?       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  familyId    String?
+  family      ProductFamily? @relation(fields: [familyId], references: [id], onDelete: Cascade)
+
+  @@index([promotionId])
+}
+
+/// Touche directe de la caisse d'un établissement.
+model QuickKey {
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  productId Int
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  position  Int
+  label     String?
+  color     String?
+
+  @@id([branchId, productId])
+}
+
+enum ScaleBarcodeContent {
+  weight
+  price
+}
+
+/// Format d'étiquette d'une balance (EAN-13 commençant par 20 à 29).
+model ScaleBarcodeFormat {
+  companyId  String
+  company    Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  prefix     String
+  codeLength Int                 @default(5)
+  content    ScaleBarcodeContent @default(weight)
+
+  @@id([companyId, prefix])
+}
+
+enum SafeMovementType {
+  drawer_deposit
+  drawer_supply
+  contribution
+  bank_deposit
+  withdrawal
+}
+
+/// Caisse centrale (coffre) d'un établissement : registre en ajout seul, solde = somme.
+model SafeMovement {
+  id           String           @id @default(uuid())
+  companyId    String
+  branchId     String
+  branch       Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  type         SafeMovementType
+  /// Montant signé : négatif pour une sortie.
+  amount       Float
+  sessionId    String?
+  registerName String?
+  note         String?
+  userId       String
+  userName     String
+  createdAt    DateTime         @default(now())
+
+  @@index([branchId, createdAt])
 }

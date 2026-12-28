@@ -6,13 +6,24 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
-import { PaymentEvent, SaleEvent, SalePageEvent } from '@caisse/types';
+import { PaymentPart, SaleEvent, SalePageEvent } from '@caisse/types';
 
 import { FiscalService, FiscalTicketSummary } from '../fiscal/fiscal.service';
-import { lineTotalMillimes, TUNISIAN_VAT_RATES, toMillimes } from '../fiscal/fiscal.math';
+import {
+  computeFiscalTotals,
+  computeReturnTotals,
+  FiscalTotals,
+  lineTotalMillimes,
+  TUNISIAN_VAT_RATES,
+  toMillimes,
+} from '../fiscal/fiscal.math';
+import { PaymentInput, PaymentModesService, toPaymentPart } from '../pos/payment-modes.service';
+import { PaymentPartDto } from '../pos/pos.dto';
+import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { assertQuantityFitsUnit } from '../stock/quantity';
+import { assertQuantityFitsUnit, roundQuantity } from '../stock/quantity';
 import { StockService } from '../stock/stock.service';
+import { returnedQuantities, saleInclude, SaleRecord, toSaleEvent } from './sale-event';
 
 /** Tolérance d'horloge pour une vente datée par l'appareil. */
 const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
@@ -21,14 +32,7 @@ const MAX_OFFLINE_AGE_MS = 30 * 24 * 3600 * 1000;
 const LATE_SALE_THRESHOLD_MS = 10 * 60 * 1000;
 const DEFAULT_TAX_RATE = 19;
 
-const saleInclude = {
-  items: true,
-  refund: true,
-} satisfies Prisma.SaleInclude;
-
-type SaleRecord = Prisma.SaleGetPayload<{ include: typeof saleInclude }>;
-
-export type CreateSaleInput = {
+export type CreateSaleInput = PaymentInput & {
   id: string;
   companyId: string;
   branchId: string;
@@ -37,8 +41,6 @@ export type CreateSaleInput = {
   customerName: string;
   customerId?: number;
   discount: number;
-  paymentMethod: 'cash' | 'card' | 'mobile';
-  amountReceived?: number;
   createdAt: string;
   items: Array<{
     productId: number;
@@ -54,8 +56,15 @@ export type SaleQuery = {
   pageSize: number;
   from?: string;
   to?: string;
-  paymentMethod?: 'cash' | 'card' | 'mobile';
+  paymentMethod?: SaleEvent['paymentMethod'];
   status?: 'pending' | 'completed' | 'cancelled';
+};
+
+export type RefundInput = {
+  id?: string;
+  reason: string;
+  lines?: Array<{ itemId: string; quantity: number; restock?: boolean }>;
+  payments?: PaymentPartDto[];
 };
 
 @Injectable()
@@ -64,6 +73,8 @@ export class SalesRepository {
     private readonly prisma: PrismaService,
     private readonly fiscal: FiscalService,
     private readonly stock: StockService,
+    private readonly paymentModes: PaymentModesService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   /** Refuse les dates d'opération incohérentes fournies par l'appareil. */
@@ -104,35 +115,21 @@ export class SalesRepository {
         ) {
           throw new ConflictException('Cet identifiant de vente est déjà utilisé.');
         }
-        return this.toEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
+        return toSaleEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
       }
 
       const now = new Date();
       const operationAt = this.resolveOperationDate(input.createdAt, now);
 
-      const cashSession = await tx.cashRegisterSession.findFirst({
-        where: {
-          companyId: input.companyId,
-          branchId: input.branchId,
-          registerId: input.registerId,
-          status: 'open',
-        },
-        select: { id: true },
-      });
-      if (cashSession) {
-        await tx.$queryRaw`SELECT "id" FROM "CashRegisterSession" WHERE "id" = ${cashSession.id} FOR UPDATE`;
-        const stillOpen = await tx.cashRegisterSession.findFirst({
-          where: { id: cashSession.id, status: 'open' },
-          select: { id: true },
-        });
-        if (!stillOpen) throw new ConflictException('La session de caisse vient d’être clôturée.');
-      }
+      const cashSessionId = await this.lockOpenSession(tx, input, input.registerId);
 
       const productIds = [...new Set(input.items.map((item) => item.productId))];
       const products = await tx.product.findMany({
         where: { companyId: input.companyId, id: { in: productIds } },
       });
       const productsById = new Map(products.map((product) => [product.id, product]));
+      // Le prix est celui du jour de la vente : une vente hors ligne garde sa promotion.
+      const prices = await this.promotions.pricesAt(tx, input.companyId, products, operationAt);
 
       const catalogConflicts = input.items.flatMap((item) => {
         const product = productsById.get(item.productId);
@@ -148,7 +145,7 @@ export class SalesRepository {
         }
         if (
           item.expectedUnitPrice !== undefined &&
-          (item.expectedUnitPrice !== product.price ||
+          (item.expectedUnitPrice !== prices.get(product.id)!.price ||
             (item.expectedProductName !== undefined && item.expectedProductName !== product.name) ||
             (item.expectedTaxRate !== undefined && item.expectedTaxRate !== product.taxRate))
         ) {
@@ -158,7 +155,7 @@ export class SalesRepository {
               expectedProductName: item.expectedProductName,
               expectedUnitPrice: item.expectedUnitPrice,
               currentProductName: product.name,
-              currentUnitPrice: product.price,
+              currentUnitPrice: prices.get(product.id)!.price,
               reason: 'catalog_changed',
             },
           ];
@@ -200,10 +197,12 @@ export class SalesRepository {
           throw new NotFoundException('Produit introuvable.');
         }
         if (product) assertQuantityFitsUnit(item.quantity, product.unit, product.name);
+        const current = product && prices.get(product.id)!;
         const unitPrice =
           priceOverrideApprovedById && item.expectedUnitPrice !== undefined
             ? item.expectedUnitPrice
-            : product!.price;
+            : current!.price;
+        const promotion = current?.price === unitPrice ? current.promotion : null;
 
         return {
           productId: product?.id ?? null,
@@ -221,6 +220,9 @@ export class SalesRepository {
               ? item.expectedTaxRate
               : (product?.taxRate ?? DEFAULT_TAX_RATE),
           stockTrackedAtSale: product !== undefined && product.stock !== null,
+          ...(promotion
+            ? { listPrice: product!.price, promotionId: promotion.id, promotionName: promotion.name }
+            : {}),
         };
       });
       if (lines.some((line) => !(TUNISIAN_VAT_RATES as readonly number[]).includes(line.taxRate))) {
@@ -232,12 +234,8 @@ export class SalesRepository {
       }
 
       const amount = this.roundTnd(subtotal - input.discount);
-      const amountReceived = input.paymentMethod === 'cash' ? input.amountReceived : undefined;
-      if (amountReceived !== undefined && amountReceived < amount) {
-        throw new BadRequestException('Le montant reçu est inférieur au total de la vente.');
-      }
-      const change =
-        amountReceived === undefined ? undefined : this.roundTnd(amountReceived - amount);
+      const payment = await this.paymentModes.resolve(tx, input.companyId, input, amount);
+      const { lines: netLines } = this.saleTotals(lines, input.discount);
 
       const created = await tx.sale.create({
         data: {
@@ -251,13 +249,18 @@ export class SalesRepository {
           discount: input.discount,
           amount,
           currency: 'TND',
-          paymentMethod: input.paymentMethod,
-          amountReceived,
-          change,
+          paymentMethod: payment.method,
+          amountReceived: payment.amountReceived,
+          change: payment.change,
           status: 'completed',
           createdAt: operationAt,
           recordedAt: now,
-          items: { create: lines },
+          items: {
+            create: lines.map((line, index) => ({
+              ...line,
+              netTotal: netLines[index]!.netTtcMillimes / 1000,
+            })),
+          },
         },
         include: saleInclude,
       });
@@ -268,7 +271,12 @@ export class SalesRepository {
         'sale',
         created.items,
       );
-      const fiscalTicket = await this.fiscal.recordSale(tx, created, actorUserId, input.registerId);
+      const fiscalTicket = await this.fiscal.recordSale(
+        tx,
+        { ...created, payments: payment.parts },
+        actorUserId,
+        input.registerId,
+      );
       if (now.getTime() - operationAt.getTime() > LATE_SALE_THRESHOLD_MS) {
         await this.fiscal.audit(
           tx,
@@ -292,30 +300,8 @@ export class SalesRepository {
           { saleId: created.id, ticketNumber: fiscalTicket.ticketNumber },
         );
       }
-      const event = this.toEvent(created, [fiscalTicket]);
-      const payment = await tx.payment.create({
-        data: {
-          saleId: created.id,
-          companyId: input.companyId,
-          branchId: input.branchId,
-          amount,
-          method: input.paymentMethod,
-          status: 'approved',
-          ...(cashSession ? { cashSessionId: cashSession.id } : {}),
-          createdAt: created.createdAt,
-        },
-      });
-      const paymentEvent: PaymentEvent = {
-        id: payment.id,
-        saleId: payment.saleId,
-        companyId: payment.companyId,
-        branchId: payment.branchId,
-        amount: payment.amount,
-        method: payment.method,
-        status: payment.status,
-        createdAt: payment.createdAt.toISOString(),
-      };
-
+      const payments = await this.paymentModes.record(tx, created, payment.parts, cashSessionId);
+      const event = toSaleEvent({ ...created, payments }, [fiscalTicket]);
       await tx.syncOutbox.create({
         data: {
           entityType: 'sale',
@@ -324,15 +310,6 @@ export class SalesRepository {
           payload: JSON.parse(JSON.stringify(event)),
         },
       });
-      await tx.syncOutbox.create({
-        data: {
-          entityType: 'payment',
-          entityId: paymentEvent.id,
-          eventType: 'payment.created',
-          payload: JSON.parse(JSON.stringify(paymentEvent)),
-        },
-      });
-
       return event;
     });
   }
@@ -341,7 +318,12 @@ export class SalesRepository {
     const where: Prisma.SaleWhereInput = {
       companyId,
       branchId,
-      ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
+      ...(query.paymentMethod ? {
+            ...(query.paymentMethod === 'mixed'
+              ? { paymentMethod: 'mixed' as const }
+              : { payments: { some: { method: query.paymentMethod } } }),
+          }
+        : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.from || query.to
         ? {
@@ -352,7 +334,7 @@ export class SalesRepository {
           }
         : {}),
     };
-    const [rows, total, completed, pendingCount] = await Promise.all([
+    const [rows, total, completed, pendingCount, returned] = await Promise.all([
       this.prisma.sale.findMany({
         where,
         include: saleInclude,
@@ -367,17 +349,24 @@ export class SalesRepository {
         _count: { _all: true },
       }),
       this.prisma.sale.count({ where: { AND: [where, { status: 'pending' }] } }),
+      // Retours partiels des ventes toujours comptées dans le chiffre d'affaires.
+      this.prisma.refund.aggregate({
+        where: { sale: { AND: [where, { status: 'completed' }] } },
+        _sum: { amount: true },
+      }),
     ]);
 
     const tickets = await this.fiscal.ticketsForSales(rows.map((row) => row.id));
     return {
-      items: rows.map((row) => this.toEvent(row, tickets.get(row.id))),
+      items: rows.map((row) => toSaleEvent(row, tickets.get(row.id))),
       total,
       page: query.page,
       pageSize: query.pageSize,
       totalPages: Math.ceil(total / query.pageSize),
       summary: {
-        completedAmount: completed._sum.amount ?? 0,
+        completedAmount: this.roundTnd(
+          (completed._sum.amount ?? 0) - (returned._sum.amount ?? 0),
+        ),
         completedCount: completed._count._all,
         pendingCount,
       },
@@ -392,7 +381,7 @@ export class SalesRepository {
 
     if (!row) return null;
     const tickets = await this.fiscal.ticketsForSales([row.id]);
-    return this.toEvent(row, tickets.get(row.id));
+    return toSaleEvent(row, tickets.get(row.id));
   }
 
   async update(
@@ -408,7 +397,7 @@ export class SalesRepository {
         include: saleInclude,
       });
       if (!existing) return null;
-      if (existing.status === status) return this.toEvent(existing);
+      if (existing.status === status) return toSaleEvent(existing);
       if (existing.status === 'cancelled') {
         throw new BadRequestException('Une vente annulée ne peut pas être réactivée.');
       }
@@ -428,7 +417,7 @@ export class SalesRepository {
         data: { status },
         include: saleInclude,
       });
-      return this.toEvent(updated);
+      return toSaleEvent(updated);
     });
   }
 
@@ -450,7 +439,7 @@ export class SalesRepository {
         companyId,
         branchId,
         actorUserId,
-        'Annulation demandée via la suppression de vente.',
+        { reason: 'Annulation demandée via la suppression de vente.' },
         registerId,
       );
       return true;
@@ -462,97 +451,252 @@ export class SalesRepository {
     return true;
   }
 
+  /** Retour de tout ou partie d'une vente : stock, argent et journal fiscal ensemble. */
   async refund(
     id: string,
     companyId: string,
     branchId: string,
     actorUserId: string,
-    reason: string,
+    input: RefundInput,
     registerId: string,
   ): Promise<SaleEvent> {
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const existing = await tx.sale.findFirst({
-          where: { id, companyId, branchId },
-          include: saleInclude,
-        });
-        if (!existing) throw new NotFoundException('Vente introuvable.');
-        if (existing.refund) {
-          return this.toEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
-        }
-        if (existing.status !== 'completed') {
-          throw new BadRequestException('Seule une vente terminée peut être remboursée.');
-        }
-
-        await this.stock.moveSale(
-          tx,
-          { companyId, branchId, userId: actorUserId },
-          existing.id,
-          'return',
-          existing.items.filter((item) => item.stockTrackedAtSale),
+    return this.prisma.$transaction(async (tx) => {
+      // Deux retours simultanés de la même vente passent l'un après l'autre.
+      await tx.$queryRaw`SELECT "id" FROM "Sale" WHERE "id" = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+      const existing = await tx.sale.findFirst({
+        where: { id, companyId, branchId },
+        include: saleInclude,
+      });
+      if (!existing) throw new NotFoundException('Vente introuvable.');
+      const alreadyDone = input.id
+        ? existing.refunds.some((refund) => refund.id === input.id)
+        : !input.lines && existing.status === 'cancelled' && existing.refunds.length > 0;
+      if (alreadyDone) {
+        return toSaleEvent(existing, await this.fiscalTicketsInTx(tx, existing.id));
+      }
+      if (input.id && (await tx.refund.findUnique({ where: { id: input.id } }))) {
+        throw new ConflictException('Cet identifiant de retour est déjà utilisé.');
+      }
+      if (existing.status !== 'completed') {
+        throw new BadRequestException(
+          existing.refunds.length > 0
+            ? 'Cette vente a déjà été entièrement retournée.'
+            : 'Seule une vente terminée peut être remboursée.',
         );
+      }
 
-        // Un remboursement en espèces sort l'argent du tiroir de la session en cours,
-        // même si la vente avait été encaissée lors d'une session précédente.
-        const refundSession =
-          existing.paymentMethod === 'cash'
-            ? await tx.cashRegisterSession.findFirst({
-                where: { companyId, branchId, registerId, status: 'open' },
-                select: { id: true },
-              })
-            : null;
-        const refund = await tx.refund.create({
-          data: {
-            saleId: existing.id,
-            companyId,
-            branchId,
-            amount: existing.amount,
-            reason,
-            userId: actorUserId,
-            cashSessionId: refundSession?.id ?? null,
+      const { lines, totals, complete } = this.planReturn(existing, input.lines);
+      const amount = totals.totalTtcMillimes / 1000;
+      const parts = input.payments
+        ? await this.paymentModes.resolveParts(tx, companyId, input.payments, amount)
+        : this.defaultRefundParts(existing, totals.totalTtcMillimes);
+      const cashAmount = parts
+        .filter((part) => part.kind === 'cash')
+        .reduce((sum, part) => sum + part.amount, 0);
+
+      // Les espèces rendues sortent du tiroir de la session en cours, même si la
+      // vente avait été encaissée lors d'une session précédente.
+      const cashSessionId =
+        cashAmount > 0 ? await this.lockOpenSession(tx, { companyId, branchId }, registerId) : null;
+      const refund = await tx.refund.create({
+        data: {
+          ...(input.id ? { id: input.id } : {}),
+          saleId: existing.id,
+          companyId,
+          branchId,
+          amount,
+          reason: input.reason,
+          userId: actorUserId,
+          cashSessionId,
+          cashAmount,
+          payments: parts as unknown as Prisma.InputJsonValue,
+          items: {
+            create: lines.map((line, index) => ({
+              saleItemId: line.item.id,
+              productName: line.item.productName,
+              unit: line.item.unit,
+              quantity: line.quantity,
+              amount: totals.lines[index]!.netTtcMillimes / 1000,
+              restocked: line.restock,
+            })),
           },
-        });
-        await tx.sale.update({
-          where: { id: existing.id },
-          data: { status: 'cancelled' },
-        });
+        },
+      });
+      await this.stock.moveSale(
+        tx,
+        { companyId, branchId, userId: actorUserId },
+        existing.id,
+        'return',
+        lines
+          .filter((line) => line.restock && line.item.stockTrackedAtSale)
+          .map((line) => ({
+            productId: line.item.productId,
+            productName: line.item.productName,
+            quantity: line.quantity,
+          })),
+        refund.id,
+      );
+      if (complete) {
+        await tx.sale.update({ where: { id: existing.id }, data: { status: 'cancelled' } });
         await tx.payment.updateMany({
           where: { saleId: existing.id, status: { in: ['pending', 'approved'] } },
           data: { status: 'refunded' },
         });
-        const updated = await tx.sale.findUniqueOrThrow({
-          where: { id: existing.id },
-          include: saleInclude,
-        });
-        await this.fiscal.recordRefund(tx, updated, refund, actorUserId, registerId);
-        const event = this.toEvent(updated, await this.fiscalTicketsInTx(tx, updated.id));
-        await tx.syncOutbox.create({
-          data: {
-            entityType: 'sale',
-            entityId: event.id,
-            eventType: 'sale.refunded',
-            payload: JSON.parse(JSON.stringify(event)),
-          },
-        });
-        return event;
-      });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        const existing = await this.prisma.sale.findFirst({
-          where: { id, companyId, branchId, refund: { isNot: null } },
-          include: saleInclude,
-        });
-        if (existing) {
-          const tickets = await this.fiscal.ticketsForSales([existing.id]);
-          return this.toEvent(existing, tickets.get(existing.id));
-        }
       }
-      throw error;
+      await this.fiscal.recordRefund(
+        tx,
+        { ...existing, payments: parts },
+        refund,
+        { method: this.paymentModes.methodOf(parts), payments: parts, totals },
+        actorUserId,
+        registerId,
+      );
+      const updated = await tx.sale.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: saleInclude,
+      });
+      const event = toSaleEvent(updated, await this.fiscalTicketsInTx(tx, updated.id));
+      await tx.syncOutbox.create({
+        data: {
+          entityType: 'sale',
+          entityId: event.id,
+          eventType: 'sale.refunded',
+          payload: JSON.parse(JSON.stringify(event)),
+        },
+      });
+      return event;
+    });
+  }
+
+  /** Lignes et montants d'un retour ; sans demande précise, tout ce qui reste. */
+  private planReturn(sale: SaleRecord, requested: RefundInput['lines']) {
+    const returned = returnedQuantities(sale);
+    // Ordre stable : la remise des anciennes ventes est répartie ici, toujours de même.
+    const items = [...sale.items].sort((left, right) => (left.id < right.id ? -1 : 1));
+    const legacyTotals = items.some((item) => item.netTotal === null)
+      ? this.saleTotals(items, sale.discount)
+      : null;
+    const wanted = new Map(requested?.map((line) => [line.itemId, line]));
+    if ([...wanted.keys()].some((itemId) => !items.some((item) => item.id === itemId))) {
+      throw new BadRequestException('Une des lignes à retourner n’appartient pas à cette vente.');
     }
+    const plan = items.map((item, index) => {
+      const before = returned.get(item.id) ?? 0;
+      const remaining = roundQuantity(item.quantity - before);
+      const line = wanted.get(item.id);
+      const quantity = requested ? (line?.quantity ?? 0) : remaining;
+      assertQuantityFitsUnit(quantity, item.unit, item.productName);
+      if (quantity > remaining) {
+        throw new BadRequestException(
+          `« ${item.productName} » : il ne reste que ${remaining} à retourner.`,
+        );
+      }
+      return {
+        item,
+        before,
+        quantity,
+        remaining,
+        restock: line?.restock ?? true,
+        netMillimes: legacyTotals
+          ? legacyTotals.lines[index]!.netTtcMillimes
+          : toMillimes(item.netTotal!),
+      };
+    });
+    const totals = computeReturnTotals(
+      plan.map((line) => ({
+        name: line.item.productName,
+        unit: line.item.unit,
+        unitPriceTtc: line.item.unitPrice,
+        taxRate: line.item.taxRate,
+        quantity: line.item.quantity,
+        netMillimes: line.netMillimes,
+        returnedBefore: line.before,
+        returnedNow: line.quantity,
+      })),
+    );
+    return {
+      lines: plan.filter((line) => line.quantity > 0),
+      totals,
+      complete: plan.every((line) => line.quantity === line.remaining),
+    };
+  }
+
+  /** Rend l'argent dans les modes de la vente, dans l'ordre, sans dépasser ce qui y fut payé. */
+  private defaultRefundParts(sale: SaleRecord, amountMillimes: number): PaymentPart[] {
+    const refunded = new Map<string, number>();
+    for (const refund of sale.refunds) {
+      for (const part of refund.payments as unknown as PaymentPart[]) {
+        refunded.set(part.code, (refunded.get(part.code) ?? 0) + toMillimes(part.amount));
+      }
+    }
+    const paid = sale.payments.map(toPaymentPart);
+    let left = amountMillimes;
+    const parts = paid.flatMap(({ reference: _reference, ...part }) => {
+      const available = Math.max(0, toMillimes(part.amount) - (refunded.get(part.code) ?? 0));
+      const share = Math.min(left, available);
+      left -= share;
+      return share > 0 ? [{ ...part, amount: share / 1000 }] : [];
+    });
+    if (left === 0 && parts.length > 0) return parts;
+    // Un responsable a pu rendre un autre mode que celui de la vente : le reste va en espèces.
+    const cash = parts.find((part) => part.kind === 'cash');
+    if (cash) cash.amount = (toMillimes(cash.amount) + left) / 1000;
+    else parts.push({ code: 'cash', label: 'Espèces', kind: 'cash', amount: left / 1000 });
+    return parts;
+  }
+
+  private saleTotals(
+    items: Array<{ productName: string; quantity: number; unitPrice: number; taxRate: number }>,
+    discount: number,
+  ): FiscalTotals {
+    return computeFiscalTotals(
+      items.map((item) => ({
+        productId: null,
+        name: item.productName,
+        quantity: item.quantity,
+        unitPriceTtc: item.unitPrice,
+        taxRate: item.taxRate,
+      })),
+      discount,
+    );
+  }
+
+  /** Tiroir ouvert de la caisse, verrouillé pour qu'il ne soit pas clôturé entre-temps. */
+  private async lockOpenSession(
+    tx: Prisma.TransactionClient,
+    scope: { companyId: string; branchId: string },
+    registerId: string,
+  ): Promise<string | null> {
+    const where = {
+      companyId: scope.companyId,
+      branchId: scope.branchId,
+      registerId,
+      status: 'open' as const,
+    };
+    const session = await tx.cashRegisterSession.findFirst({ where, select: { id: true } });
+    if (!session) return null;
+    await tx.$queryRaw`SELECT "id" FROM "CashRegisterSession" WHERE "id" = ${session.id} FOR UPDATE`;
+    const stillOpen = await tx.cashRegisterSession.findFirst({
+      where: { ...where, id: session.id },
+      select: { id: true },
+    });
+    if (!stillOpen) throw new ConflictException('La session de caisse vient d’être clôturée.');
+    return session.id;
   }
 
   private matchesExistingSale(existing: SaleRecord, input: CreateSaleInput): boolean {
-    const amountReceived = input.paymentMethod === 'cash' ? (input.amountReceived ?? null) : null;
+    const paid = new Map(
+      existing.payments.map(toPaymentPart).map((part) => [part.code, toMillimes(part.amount)]),
+    );
+    const requestedParts = input.payments?.length
+      ? input.payments
+      : [{ code: input.paymentMethod ?? 'cash', amount: existing.amount }];
+    const samePayments =
+      requestedParts.length === paid.size &&
+      requestedParts.every((part) => paid.get(part.code) === toMillimes(part.amount));
+    const amountReceived = existing.payments.some((payment) => payment.method === 'cash')
+      ? (input.amountReceived ?? null)
+      : null;
     const unmatchedItems = [...existing.items];
     if (unmatchedItems.length !== input.items.length) return false;
 
@@ -577,7 +721,7 @@ export class SalesRepository {
       existing.customerId === (input.customerId ?? null) &&
       (input.customerId !== undefined || existing.customerName === input.customerName) &&
       existing.discount === input.discount &&
-      existing.paymentMethod === input.paymentMethod &&
+      samePayments &&
       existing.amountReceived === amountReceived &&
       unmatchedItems.length === 0
     );
@@ -596,47 +740,5 @@ export class SalesRepository {
       orderBy: { sequence: 'asc' },
     });
     return records.map((record) => this.fiscal.toSummary(record));
-  }
-
-  private toEvent(row: SaleRecord, fiscalTickets?: FiscalTicketSummary[]): SaleEvent {
-    return {
-      id: row.id,
-      companyId: row.companyId,
-      branchId: row.branchId,
-      customerName: row.customerName,
-      customerId: row.customerId ?? undefined,
-      priceOverrideApprovedById: row.priceOverrideApprovedById ?? undefined,
-      subtotal: row.subtotal,
-      discount: row.discount,
-      amount: row.amount,
-      currency: row.currency,
-      paymentMethod: row.paymentMethod,
-      amountReceived: row.amountReceived ?? undefined,
-      change: row.change ?? undefined,
-      status: row.status,
-      refund: row.refund
-        ? {
-            id: row.refund.id,
-            saleId: row.refund.saleId,
-            companyId: row.refund.companyId,
-            branchId: row.refund.branchId,
-            amount: row.refund.amount,
-            reason: row.refund.reason,
-            userId: row.refund.userId,
-            createdAt: row.refund.createdAt.toISOString(),
-          }
-        : undefined,
-      createdAt: row.createdAt.toISOString(),
-      items: row.items.map((item) => ({
-        productId: item.productId,
-        productName: item.productName,
-        unitPrice: item.unitPrice,
-        quantity: item.quantity,
-        unit: item.unit,
-        lineTotal: item.lineTotal,
-        taxRate: item.taxRate,
-      })),
-      ...(fiscalTickets && fiscalTickets.length > 0 ? { fiscalTickets } : {}),
-    };
   }
 }

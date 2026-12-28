@@ -140,6 +140,79 @@ export function computeFiscalTotals(
   };
 }
 
+export type ReturnLineInput = {
+  name: string;
+  unit?: string;
+  unitPriceTtc: number;
+  taxRate: number;
+  /** Quantité vendue et total de la ligne après remise. */
+  quantity: number;
+  netMillimes: number;
+  returnedBefore: number;
+  returnedNow: number;
+};
+
+/**
+ * Totaux d'un retour, partiel ou total. Chaque montant est la différence entre le
+ * cumul retourné après et avant : quel que soit le nombre de retours, leur somme
+ * (TTC, HT et TVA) égale exactement celle du ticket d'origine.
+ */
+export function computeReturnTotals(inputs: ReturnLineInput[]): FiscalTotals {
+  const cumulative = (input: ReturnLineInput, quantity: number) => {
+    const unitPrice = toMillimes(input.unitPriceTtc);
+    const full = lineTotalMillimes(unitPrice, input.quantity);
+    if (quantity >= input.quantity) return { gross: full, net: input.netMillimes };
+    const gross = lineTotalMillimes(unitPrice, quantity);
+    const discount = full > 0 ? Math.floor(((full - input.netMillimes) * gross) / full) : 0;
+    return { gross, net: gross - discount };
+  };
+  const before = new Map<number, number>();
+  const after = new Map<number, number>();
+  const lines: FiscalLine[] = [];
+  for (const input of inputs) {
+    const start = cumulative(input, input.returnedBefore);
+    const end = cumulative(
+      input,
+      Math.round((input.returnedBefore + input.returnedNow) * 1000) / 1000,
+    );
+    before.set(input.taxRate, (before.get(input.taxRate) ?? 0) + start.net);
+    after.set(input.taxRate, (after.get(input.taxRate) ?? 0) + end.net);
+    if (input.returnedNow <= 0) continue;
+    const unitPriceTtcMillimes = toMillimes(input.unitPriceTtc);
+    const grossTtcMillimes = end.gross - start.gross;
+    const netTtcMillimes = end.net - start.net;
+    lines.push({
+      productId: null,
+      name: input.name,
+      quantity: input.returnedNow,
+      unit: input.unit,
+      taxRate: input.taxRate,
+      unitPriceTtcMillimes,
+      unitPriceHtMillimes: htFromTtc(unitPriceTtcMillimes, input.taxRate),
+      grossTtcMillimes,
+      discountMillimes: grossTtcMillimes - netTtcMillimes,
+      netTtcMillimes,
+    });
+  }
+  const taxBreakdown = [...new Set(lines.map((line) => line.taxRate))]
+    .sort((left, right) => left - right)
+    .map((rate) => {
+      const ttcMillimes = after.get(rate)! - before.get(rate)!;
+      const htMillimes = htFromTtc(after.get(rate)!, rate) - htFromTtc(before.get(rate)!, rate);
+      return { rate, ttcMillimes, htMillimes, taxMillimes: ttcMillimes - htMillimes };
+    });
+  const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+  return {
+    lines,
+    grossTtcMillimes: sum(lines.map((line) => line.grossTtcMillimes)),
+    discountMillimes: sum(lines.map((line) => line.discountMillimes)),
+    totalTtcMillimes: sum(lines.map((line) => line.netTtcMillimes)),
+    totalHtMillimes: sum(taxBreakdown.map((entry) => entry.htMillimes)),
+    totalTaxMillimes: sum(taxBreakdown.map((entry) => entry.taxMillimes)),
+    taxBreakdown,
+  };
+}
+
 /** Additionne des ventilations de TVA (signe -1 pour soustraire un remboursement). */
 export function mergeTaxBreakdowns(
   target: Map<number, TaxBreakdownEntry>,

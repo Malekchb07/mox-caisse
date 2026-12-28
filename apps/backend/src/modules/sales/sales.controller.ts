@@ -120,7 +120,7 @@ export class SalesController {
       request.user.companyId,
       request.user.branchId,
       request.user.id,
-      input.reason,
+      input,
       register.id,
     );
   }

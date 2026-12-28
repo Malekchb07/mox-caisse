@@ -36,6 +36,8 @@ export type FiscalTicketPayload = {
     unitPriceHtMillimes: number;
     unitPriceTtcMillimes: number;
     netTtcMillimes: number;
+    /** Présent quand il diffère de prix × quantité (retours successifs d'une pesée). */
+    grossTtcMillimes?: number;
   }>;
   grossTtcMillimes: number;
   discountMillimes: number;
@@ -47,7 +49,17 @@ export type FiscalTicketPayload = {
     method: string | null;
     amountPaidMillimes: number | null;
     changeMillimes: number | null;
+    /** Détail par mode de paiement (absent des tickets antérieurs au paiement mixte). */
+    parts?: FiscalPaymentPart[];
   };
+};
+
+export type FiscalPaymentPart = {
+  method: string;
+  label: string;
+  kind: string;
+  amountMillimes: number;
+  reference?: string;
 };
 
 const UNIT_SYMBOLS: Record<string, string> = { kg: 'kg', litre: 'L', metre: 'm' };
@@ -165,7 +177,9 @@ export function renderTicketLines(
   lines.push(justify('Article', 'Total TTC', width));
   for (const line of payload.lines) {
     lines.push(line.name.slice(0, width));
-    const total = formatMillimes(lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity));
+    const total = formatMillimes(
+      line.grossTtcMillimes ?? lineTotalMillimes(line.unitPriceTtcMillimes, line.quantity),
+    );
     const price = `  ${formatQuantity(line.quantity, line.unit)} x ${formatMillimes(line.unitPriceHtMillimes)} HT`;
     const rate = `(TVA ${line.taxRate}%)`;
     if (`${price} ${rate} ${total}`.length <= width) {
@@ -192,15 +206,33 @@ export function renderTicketLines(
   }
   lines.push(justify('TOTAL TTC (TND)', formatMillimes(payload.totalTtcMillimes), width));
   lines.push(separator);
-  lines.push(
-    justify(
-      'Paiement',
-      payload.payment.method ? (PAYMENT_LABELS[payload.payment.method] ?? payload.payment.method) : '-',
-      width,
-    ),
-  );
+  const parts = payload.payment.parts ?? [];
+  if (parts.length > 1) {
+    lines.push(payload.operationType === 'refund' ? 'Remboursé en' : 'Payé en');
+    for (const part of parts) {
+      lines.push(justify(`  ${part.label}`, formatMillimes(part.amountMillimes), width));
+    }
+  } else {
+    const method = payload.payment.method;
+    lines.push(
+      justify(
+        'Paiement',
+        parts[0]?.label ?? (method ? (PAYMENT_LABELS[method] ?? method) : '-'),
+        width,
+      ),
+    );
+  }
+  for (const part of parts) {
+    if (part.reference) lines.push(`Réf. ${part.label} : ${part.reference}`.slice(0, width));
+  }
   if (payload.payment.amountPaidMillimes !== null) {
-    lines.push(justify('Montant payé', formatMillimes(payload.payment.amountPaidMillimes), width));
+    lines.push(
+      justify(
+        parts.length > 1 ? 'Espèces reçues' : 'Montant payé',
+        formatMillimes(payload.payment.amountPaidMillimes),
+        width,
+      ),
+    );
   }
   if (payload.payment.changeMillimes !== null) {
     lines.push(justify('Montant rendu', formatMillimes(payload.payment.changeMillimes), width));

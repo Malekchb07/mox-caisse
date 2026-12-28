@@ -23,6 +23,7 @@ export type StockMove = {
   userId: string;
   productName?: string;
   saleId?: string;
+  refundId?: string;
   purchaseId?: string;
   documentId?: string;
   countId?: string;
@@ -183,6 +184,7 @@ export class StockService implements OnModuleInit {
         productId: product.id,
         productName: input.productName ?? product.name,
         saleId: input.saleId,
+        refundId: input.refundId,
         purchaseId: input.purchaseId,
         documentId: input.documentId,
         countId: input.countId,
@@ -205,6 +207,7 @@ export class StockService implements OnModuleInit {
     saleId: string,
     direction: 'sale' | 'return',
     lines: Array<{ productId: number | null; quantity: number; productName?: string }>,
+    refundId?: string,
   ): Promise<void> {
     const totals = new Map<number, { quantity: number; productName?: string }>();
     for (const line of lines) {
@@ -226,6 +229,7 @@ export class StockService implements OnModuleInit {
         delta: direction === 'sale' ? -total.quantity : total.quantity,
         reason: direction,
         saleId,
+        refundId,
         userId: scope.userId,
       });
     }

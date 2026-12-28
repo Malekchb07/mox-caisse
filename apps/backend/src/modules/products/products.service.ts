@@ -3,6 +3,9 @@ import { Prisma, StockMovementReason } from '@prisma/client';
 import { unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
+import { ProductPromotion } from '@caisse/types';
+
+import { PromotionsService } from '../pos/promotions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertQuantityFitsUnit } from '../stock/quantity';
 import { StockService } from '../stock/stock.service';
@@ -35,6 +38,8 @@ export type ProductViewer = { companyId: string; branchId: string; id: string; r
 type ProductView = Omit<ProductRecord, 'purchasePrice' | 'averageCost'> & {
   /** Quantité tous dépôts confondus ; `stock` est celle du magasin de l'utilisateur. */
   totalStock: number | null;
+  /** Promotions en cours ou à venir ; la caisse applique la meilleure à l'heure de la vente. */
+  promotions?: ProductPromotion[];
   purchasePrice?: number | null;
   averageCost?: number | null;
 };
@@ -51,6 +56,7 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly stock: StockService,
     private readonly families: FamiliesService,
+    private readonly promotions: PromotionsService,
   ) {}
 
   async findAll(viewer: ProductViewer): Promise<ProductView[]> {
@@ -257,6 +263,12 @@ export class ProductsService {
       },
       select: { productId: true, warehouseId: true, quantity: true },
     });
+    const promotions = await this.promotions.forProducts(
+      this.prisma,
+      viewer.companyId,
+      products,
+      new Date(),
+    );
     const located = new Set(levels.map((level) => level.productId));
     const inShop = new Map(
       levels
@@ -270,6 +282,7 @@ export class ProductsService {
           ? product.stock
           : (inShop.get(product.id) ?? 0),
       totalStock: product.stock,
+      ...(promotions.has(product.id) ? { promotions: promotions.get(product.id) } : {}),
       ...(canSeeCosts(viewer) ? { purchasePrice, averageCost } : {}),
     }));
   }

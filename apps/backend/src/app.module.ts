@@ -14,6 +14,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
 import { ProductsModule } from './modules/products/products.module';
 import { ProcurementModule } from './modules/procurement/procurement.module';
 import { CashRegisterModule } from './modules/cash-register/cash-register.module';
+import { PosModule } from './modules/pos/pos.module';
 import { PrismaModule } from './modules/prisma/prisma.module';
 import { RolesModule } from './modules/roles/roles.module';
 import { SalesModule } from './modules/sales/sales.module';
@@ -26,6 +27,7 @@ import { UsersModule } from './modules/users/users.module';
     PrismaModule,
     FiscalModule,
     StockModule,
+    PosModule,
     AuthModule,
     UsersModule,
     RolesModule,

@@ -7,8 +7,11 @@ import {
   CloseCashSessionDto,
   CreateCashMovementDto,
   OpenCashSessionDto,
+  SafeMovementDto,
+  SafeTransferDto,
 } from './cash-register.dto';
 import { CashRegisterService } from './cash-register.service';
+import { SafeService } from './safe.service';
 import { CashRegistersService } from '../fiscal/cash-registers.service';
 import { QueryRegister, RequestedRegister } from '../fiscal/register.decorator';
 
@@ -22,6 +25,7 @@ export class CashRegisterController {
   constructor(
     private readonly cashRegisterService: CashRegisterService,
     private readonly registers: CashRegistersService,
+    private readonly safe: SafeService,
   ) {}
 
   /** Tiroir ouvert de la caisse du poste (ou de la caisse demandée). */
@@ -66,6 +70,26 @@ export class CashRegisterController {
     @Body() input: CloseCashSessionDto,
   ) {
     return this.cashRegisterService.close(sessionId, this.scope(request), input);
+  }
+
+  @Post('sessions/:sessionId/safe-transfers')
+  transferSafe(
+    @Param('sessionId') sessionId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() input: SafeTransferDto,
+  ) {
+    return this.cashRegisterService.transferSafe(sessionId, this.scope(request), input);
+  }
+
+  /** Caisse centrale : solde et derniers mouvements. */
+  @Get('safe')
+  getSafe(@Req() request: AuthenticatedRequest) {
+    return this.safe.overview(this.scope(request));
+  }
+
+  @Post('safe/movements')
+  addSafeMovement(@Req() request: AuthenticatedRequest, @Body() input: SafeMovementDto) {
+    return this.safe.addMovement(this.scope(request), input);
   }
 
   private scope(request: AuthenticatedRequest) {
