@@ -217,6 +217,8 @@ export class StockService implements OnModuleInit {
     direction: 'sale' | 'return',
     lines: Array<{ productId: number | null; quantity: number; productName?: string }>,
     refundId?: string,
+    /** Dépôt où la marchandise attend déjà ; sinon, celui de l'établissement. */
+    preparedIn?: string | null,
   ): Promise<void> {
     const totals = new Map<number, { quantity: number; productName?: string }>();
     for (const line of lines) {
@@ -228,7 +230,8 @@ export class StockService implements OnModuleInit {
       });
     }
     if (totals.size === 0) return;
-    const warehouseId = await this.ensureMainWarehouse(tx, scope.companyId, scope.branchId);
+    const warehouseId =
+      preparedIn ?? (await this.ensureMainWarehouse(tx, scope.companyId, scope.branchId));
     for (const [productId, total] of [...totals].sort(([left], [right]) => left - right)) {
       await this.move(tx, {
         companyId: scope.companyId,

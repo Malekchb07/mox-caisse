@@ -180,6 +180,12 @@ model Company {
   subscriptionPlans  SubscriptionPlan[]
   subscriptions      Subscription[]
   loyaltyNotices     LoyaltyNoticeMark[]
+  onlineStore        OnlineStore?
+  deliveryZones      DeliveryZone[]
+  drivers            Driver[]
+  vehicles           Vehicle[]
+  customerOrders     CustomerOrder[]
+  deliveryRuns       DeliveryRun[]
 }
 
 model Product {
@@ -219,6 +225,10 @@ model Product {
   salesDocumentItems    SalesDocumentItem[]
   customerPrices        CustomerPrice[]
   subscriptionPlan      SubscriptionPlan?
+  /// Article proposé dans la boutique en ligne, avec sa description publique.
+  isOnline              Boolean                @default(false)
+  onlineDescription     String?
+  orderItems            CustomerOrderItem[]
 
   @@unique([companyId, barcode])
   @@index([companyId, category])
@@ -251,6 +261,7 @@ model Client {
   loyaltyEntries     LoyaltyEntry[]
   vouchers           Voucher[]
   subscriptions      Subscription[]
+  orders             CustomerOrder[]
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
@@ -290,6 +301,8 @@ model Branch {
   safeMovements      SafeMovement[]
   salesDocuments     SalesDocument[]
   customerPayments   CustomerPayment[]
+  customerOrders     CustomerOrder[]
+  deliveryRuns       DeliveryRun[]
 }
 
 /// Caisse enregistreuse d'un établissement : son propre journal fiscal numéroté,
@@ -1715,4 +1728,202 @@ model LoyaltyNoticeMark {
   createdAt   DateTime @default(now())
 
   @@id([companyId, key])
+}
+
+/// Boutique en ligne d'une entreprise ; ses réglages de livraison servent aussi aux commandes saisies.
+model OnlineStore {
+  companyId       String   @id
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  isActive        Boolean  @default(false)
+  slug            String?  @unique
+  branchId        String?
+  intro           String   @default("")
+  terms           String   @default("")
+  pickupEnabled   Boolean  @default(true)
+  deliveryEnabled Boolean  @default(true)
+  minimumOrder    Float    @default(0)
+  deliveryTaxRate Float    @default(19)
+  updatedAt       DateTime @updatedAt
+}
+
+model DeliveryZone {
+  id        String   @id @default(uuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  fee       Float
+  freeFrom  Float?
+  delay     String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@unique([companyId, name])
+}
+
+model Driver {
+  id        String   @id @default(uuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([companyId])
+}
+
+model Vehicle {
+  id           String   @id @default(uuid())
+  companyId    String
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name         String
+  registration String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  @@unique([companyId, registration])
+}
+
+enum OrderStatus {
+  new
+  confirmed
+  ready
+  shipped
+  delivered
+  cancelled
+}
+
+enum OrderChannel {
+  online
+  phone
+  social
+  counter
+}
+
+enum OrderMethod {
+  pickup
+  delivery
+}
+
+/// Commande à retirer ou à livrer. Les prix sont ceux promis au client ; le ticket
+/// fiscal naît à l'encaissement (même identifiant que la commande).
+model CustomerOrder {
+  id              String               @id
+  companyId       String
+  company         Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId        String
+  branch          Branch               @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  number          Int
+  /// Secret de l'adresse de suivi du client.
+  token           String               @unique
+  status          OrderStatus          @default(new)
+  channel         OrderChannel
+  method          OrderMethod
+  customerId      Int?
+  customer        Client?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerName    String
+  phone           String
+  email           String?
+  address         String?
+  zoneName        String?
+  delay           String?
+  note            String?
+  deliveryFee     Float                @default(0)
+  deliveryTaxRate Float                @default(19)
+  /// Conditions affichées au client et acceptées en ligne : le vendeur doit pouvoir le prouver.
+  acceptedTerms   String?
+  /// Dépôt où attend la marchandise préparée.
+  warehouseId     String?
+  saleId          String?              @unique
+  paidLabel       String?
+  cancelReason    String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  items           CustomerOrderItem[]
+  events          CustomerOrderEvent[]
+  stops           DeliveryStop[]
+
+  @@unique([companyId, number])
+  @@index([branchId, status, createdAt])
+  @@index([companyId, phone, status])
+}
+
+model CustomerOrderItem {
+  id               String        @id @default(uuid())
+  orderId          String
+  order            CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  position         Int
+  productId        Int?
+  product          Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName      String
+  unit             ProductUnit
+  unitPrice        Float
+  taxRate          Float
+  listPrice        Float?
+  promotionId      String?
+  promotionName    String?
+  quantity         Float
+  preparedQuantity Float?
+  /// La marchandise préparée est sortie du rayon vers le dépôt des commandes.
+  stocked          Boolean       @default(false)
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+/// Historique d'une commande, en ajout seul.
+model CustomerOrderEvent {
+  id      String        @id @default(uuid())
+  orderId String
+  order   CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  label   String
+  userId  String?
+  byName  String?
+  at      DateTime      @default(now())
+
+  @@index([orderId, at])
+}
+
+model DeliveryRun {
+  id            String         @id
+  companyId     String
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  branchId      String
+  branch        Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  number        Int
+  driverId      String
+  driverName    String
+  driverPhone   String?
+  vehicleLabel  String?
+  createdById   String
+  createdByName String
+  departedAt    DateTime       @default(now())
+  closedAt      DateTime?
+  stops         DeliveryStop[]
+
+  @@unique([companyId, number])
+  @@index([branchId, departedAt])
+}
+
+enum DeliveryOutcome {
+  pending
+  delivered
+  failed
+}
+
+model DeliveryStop {
+  id           String          @id @default(uuid())
+  runId        String
+  run          DeliveryRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+  orderId      String
+  order        CustomerOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  position     Int
+  outcome      DeliveryOutcome @default(pending)
+  reason       String?
+  /// Encaissé pendant cette tournée.
+  collected    Float           @default(0)
+  paymentLabel String?
+
+  @@unique([runId, orderId])
+  @@index([orderId])
 }

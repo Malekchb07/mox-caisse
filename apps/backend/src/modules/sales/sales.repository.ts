@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, ProductUnit } from '@prisma/client';
 
 import { randomUUID } from 'node:crypto';
 
@@ -41,7 +41,29 @@ const MAX_OFFLINE_AGE_MS = 30 * 24 * 3600 * 1000;
 const LATE_SALE_THRESHOLD_MS = 10 * 60 * 1000;
 const DEFAULT_TAX_RATE = 19;
 
+type SaleLine = {
+  productId: number | null;
+  productName: string;
+  unitPrice: number;
+  quantity: number;
+  unit: ProductUnit;
+  unitCost: number | null;
+  lineTotal: number;
+  taxRate: number;
+  stockTrackedAtSale: boolean;
+  listPrice?: number | null;
+  promotionId?: string | null;
+  promotionName?: string | null;
+};
+
+/** Commande encaissée : ses lignes gardent les prix promis, et changent d'état avec la vente. */
+export type OrderSource = {
+  load: (tx: Prisma.TransactionClient) => Promise<{ lines: SaleLine[]; warehouseId: string | null }>;
+  settle: (tx: Prisma.TransactionClient, parts: PaymentPart[], amount: number) => Promise<void>;
+};
+
 export type CreateSaleInput = PaymentInput & {
+  order?: OrderSource;
   id: string;
   companyId: string;
   branchId: string;
@@ -120,7 +142,7 @@ export class SalesRepository {
         if (
           existing.companyId !== input.companyId ||
           existing.branchId !== input.branchId ||
-          !this.matchesExistingSale(existing, input)
+          (!input.order && !this.matchesExistingSale(existing, input))
         ) {
           throw new ConflictException('Cet identifiant de vente est déjà utilisé.');
         }
@@ -132,64 +154,7 @@ export class SalesRepository {
 
       const cashSessionId = await this.lockOpenSession(tx, input, input.registerId);
 
-      const productIds = [...new Set(input.items.map((item) => item.productId))];
-      const products = await tx.product.findMany({
-        where: { companyId: input.companyId, id: { in: productIds } },
-      });
-      const productsById = new Map(products.map((product) => [product.id, product]));
-      // Le prix est celui du jour de la vente : une vente hors ligne garde sa promotion.
-      const prices = await this.promotions.pricesAt(tx, input.companyId, products, operationAt);
-
-      const catalogConflicts = input.items.flatMap((item) => {
-        const product = productsById.get(item.productId);
-        if (!product) {
-          return [
-            {
-              productId: item.productId,
-              expectedProductName: item.expectedProductName,
-              expectedUnitPrice: item.expectedUnitPrice,
-              reason: 'product_deleted',
-            },
-          ];
-        }
-        if (
-          item.expectedUnitPrice !== undefined &&
-          (item.expectedUnitPrice !== prices.get(product.id)!.price ||
-            (item.expectedProductName !== undefined && item.expectedProductName !== product.name) ||
-            (item.expectedTaxRate !== undefined && item.expectedTaxRate !== product.taxRate))
-        ) {
-          return [
-            {
-              productId: item.productId,
-              expectedProductName: item.expectedProductName,
-              expectedUnitPrice: item.expectedUnitPrice,
-              currentProductName: product.name,
-              currentUnitPrice: prices.get(product.id)!.price,
-              reason: 'catalog_changed',
-            },
-          ];
-        }
-        return [];
-      });
-
-      if (catalogConflicts.length > 0 && !priceOverrideApprovedById) {
-        throw new ConflictException({
-          code: 'SALE_CATALOG_CONFLICT',
-          message: 'Le catalogue a changé depuis cette vente hors ligne.',
-          conflicts: catalogConflicts,
-        });
-      }
-      if (
-        priceOverrideApprovedById &&
-        input.items.some(
-          (item) => item.expectedProductName === undefined || item.expectedUnitPrice === undefined,
-        )
-      ) {
-        throw new BadRequestException(
-          'Les instantanés du ticket sont requis pour cette validation.',
-        );
-      }
-
+      const order = await input.order?.load(tx);
       const customer = input.customerId
         ? await tx.client.findFirst({
             where: { id: input.customerId, companyId: input.companyId },
@@ -200,40 +165,9 @@ export class SalesRepository {
         throw new NotFoundException('Client introuvable dans cette entreprise.');
       }
 
-      const lines = input.items.map((item) => {
-        const product = productsById.get(item.productId);
-        if (!product && !priceOverrideApprovedById) {
-          throw new NotFoundException('Produit introuvable.');
-        }
-        if (product) assertQuantityFitsUnit(item.quantity, product.unit, product.name);
-        const current = product && prices.get(product.id)!;
-        const unitPrice =
-          priceOverrideApprovedById && item.expectedUnitPrice !== undefined
-            ? item.expectedUnitPrice
-            : current!.price;
-        const promotion = current?.price === unitPrice ? current.promotion : null;
-
-        return {
-          productId: product?.id ?? null,
-          productName:
-            priceOverrideApprovedById && item.expectedProductName
-              ? item.expectedProductName
-              : product!.name,
-          unitPrice,
-          quantity: item.quantity,
-          unit: product?.unit ?? 'piece',
-          unitCost: product?.averageCost ?? null,
-          lineTotal: lineTotalMillimes(toMillimes(unitPrice), item.quantity) / 1000,
-          taxRate:
-            priceOverrideApprovedById && item.expectedTaxRate !== undefined
-              ? item.expectedTaxRate
-              : (product?.taxRate ?? DEFAULT_TAX_RATE),
-          stockTrackedAtSale: product !== undefined && product.stock !== null,
-          ...(promotion
-            ? { listPrice: product!.price, promotionId: promotion.id, promotionName: promotion.name }
-            : {}),
-        };
-      });
+      const lines =
+        order?.lines ??
+        (await this.catalogLines(tx, input, operationAt, priceOverrideApprovedById));
       if (lines.some((line) => !(TUNISIAN_VAT_RATES as readonly number[]).includes(line.taxRate))) {
         throw new BadRequestException('Taux de TVA invalide sur un article.');
       }
@@ -278,7 +212,9 @@ export class SalesRepository {
         { companyId: input.companyId, branchId: input.branchId, userId: actorUserId },
         created.id,
         'sale',
-        created.items,
+        order ? created.items.filter((item) => item.stockTrackedAtSale) : created.items,
+        undefined,
+        order?.warehouseId,
       );
       const fiscalTicket = await this.fiscal.recordSale(
         tx,
@@ -337,6 +273,7 @@ export class SalesRepository {
         );
       }
       const payments = await this.paymentModes.record(tx, created, payment.parts, cashSessionId);
+      await input.order?.settle(tx, payment.parts, amount);
       const event = toSaleEvent({ ...created, payments }, [fiscalTicket]);
       await tx.syncOutbox.create({
         data: {
@@ -347,6 +284,107 @@ export class SalesRepository {
         },
       });
       return event;
+    });
+  }
+
+  /** Lignes au prix du catalogue ; un écart avec la caisse demande l'accord d'un responsable. */
+  private async catalogLines(
+    tx: Prisma.TransactionClient,
+    input: CreateSaleInput,
+    operationAt: Date,
+    priceOverrideApprovedById?: string,
+  ): Promise<SaleLine[]> {
+    const productIds = [...new Set(input.items.map((item) => item.productId))];
+    const products = await tx.product.findMany({
+      where: { companyId: input.companyId, id: { in: productIds } },
+    });
+    const productsById = new Map(products.map((product) => [product.id, product]));
+    // Le prix est celui du jour de la vente : une vente hors ligne garde sa promotion.
+    const prices = await this.promotions.pricesAt(tx, input.companyId, products, operationAt);
+
+    const catalogConflicts = input.items.flatMap((item) => {
+      const product = productsById.get(item.productId);
+      if (!product) {
+        return [
+          {
+            productId: item.productId,
+            expectedProductName: item.expectedProductName,
+            expectedUnitPrice: item.expectedUnitPrice,
+            reason: 'product_deleted',
+          },
+        ];
+      }
+      if (
+        item.expectedUnitPrice !== undefined &&
+        (item.expectedUnitPrice !== prices.get(product.id)!.price ||
+          (item.expectedProductName !== undefined && item.expectedProductName !== product.name) ||
+          (item.expectedTaxRate !== undefined && item.expectedTaxRate !== product.taxRate))
+      ) {
+        return [
+          {
+            productId: item.productId,
+            expectedProductName: item.expectedProductName,
+            expectedUnitPrice: item.expectedUnitPrice,
+            currentProductName: product.name,
+            currentUnitPrice: prices.get(product.id)!.price,
+            reason: 'catalog_changed',
+          },
+        ];
+      }
+      return [];
+    });
+
+    if (catalogConflicts.length > 0 && !priceOverrideApprovedById) {
+      throw new ConflictException({
+        code: 'SALE_CATALOG_CONFLICT',
+        message: 'Le catalogue a changé depuis cette vente hors ligne.',
+        conflicts: catalogConflicts,
+      });
+    }
+    if (
+      priceOverrideApprovedById &&
+      input.items.some(
+        (item) => item.expectedProductName === undefined || item.expectedUnitPrice === undefined,
+      )
+    ) {
+      throw new BadRequestException(
+        'Les instantanés du ticket sont requis pour cette validation.',
+      );
+    }
+
+    return input.items.map((item) => {
+      const product = productsById.get(item.productId);
+      if (!product && !priceOverrideApprovedById) {
+        throw new NotFoundException('Produit introuvable.');
+      }
+      if (product) assertQuantityFitsUnit(item.quantity, product.unit, product.name);
+      const current = product && prices.get(product.id)!;
+      const unitPrice =
+        priceOverrideApprovedById && item.expectedUnitPrice !== undefined
+          ? item.expectedUnitPrice
+          : current!.price;
+      const promotion = current?.price === unitPrice ? current.promotion : null;
+
+      return {
+        productId: product?.id ?? null,
+        productName:
+          priceOverrideApprovedById && item.expectedProductName
+            ? item.expectedProductName
+            : product!.name,
+        unitPrice,
+        quantity: item.quantity,
+        unit: product?.unit ?? 'piece',
+        unitCost: product?.averageCost ?? null,
+        lineTotal: lineTotalMillimes(toMillimes(unitPrice), item.quantity) / 1000,
+        taxRate:
+          priceOverrideApprovedById && item.expectedTaxRate !== undefined
+            ? item.expectedTaxRate
+            : (product?.taxRate ?? DEFAULT_TAX_RATE),
+        stockTrackedAtSale: product !== undefined && product.stock !== null,
+        ...(promotion
+          ? { listPrice: product!.price, promotionId: promotion.id, promotionName: promotion.name }
+          : {}),
+      };
     });
   }
 

@@ -14,6 +14,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module';
 import { ProductsModule } from './modules/products/products.module';
 import { ProcurementModule } from './modules/procurement/procurement.module';
 import { LoyaltyModule } from './modules/loyalty/loyalty.module';
+import { OrdersModule } from './modules/orders/orders.module';
 import { SellingModule } from './modules/selling/selling.module';
 import { CashRegisterModule } from './modules/cash-register/cash-register.module';
 import { PosModule } from './modules/pos/pos.module';
@@ -44,6 +45,7 @@ import { UsersModule } from './modules/users/users.module';
     ProcurementModule,
     SellingModule,
     LoyaltyModule,
+    OrdersModule,
     BranchesModule,
     SalesModule,
     PaymentsModule,

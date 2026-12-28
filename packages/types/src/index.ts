@@ -242,4 +242,5 @@ export * from './pos';
 export * from './purchases';
 export * from './selling';
 export * from './loyalty';
+export * from './orders';
 export * from './workspace';
