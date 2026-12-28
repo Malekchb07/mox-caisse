@@ -89,13 +89,28 @@ Vérifié par `apps/backend/test/shop-register.integration.test.js`.
 - **Mise à jour d'une base existante** : `prisma db push`, sans perte de ligne.
 - **Reste à essayer sur matériel** : balance, imprimante et téléphone réels.
 
-### Lot 3 — Rapports et éditions
+### Lot 3 — Rapports et éditions (réalisé le 28/12/2026)
 
 - Ventes par article, famille, caissier, caisse, heure et jour ; annulations.
 - Comparatifs, marges, valeur du stock, stock à une date.
 - Journaux de TVA, étiquettes de gondole et codes-barres, export Excel.
 
 **Terminé quand** : les totaux des rapports égalent ceux des clôtures Z.
+
+Vérifié par `apps/backend/test/reports.integration.test.js`.
+
+- **Source** : les rapports lisent les tickets du journal fiscal, comme les Z. Le
+  hors taxes est réparti sur les lignes au millime près. Une vente sans ticket
+  fiscal (antérieure au journal) est signalée, pas comptée.
+- **Dates** : au choix, le jour de la vente ou celui de la clôture Z. En mode
+  clôture, la page compare elle-même les totaux avec les Z.
+- **Marge** : coût moyen figé à la vente. Un article rendu abîmé reste à la charge
+  du magasin. Le chiffre des articles sans coût connu est affiché à part.
+- **Stock à une date** : calculé en remontant les mouvements, quantité et coût moyen.
+- **Accès** : gérant, propriétaire et comptable ; étiquettes pour les deux premiers.
+- **Base de données** : aucune modification.
+- **Reste à essayer sur matériel** : étiquettes sur planche et rouleau, lecture des
+  codes-barres imprimés. L'écran « Rapports » mobile garde son résumé d'origine.
 
 ### Lot 4 — Achats et fournisseurs
 
