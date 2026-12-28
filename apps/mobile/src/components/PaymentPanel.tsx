@@ -4,6 +4,7 @@ import { Text, TextInput, View } from 'react-native';
 
 import { usePosConfigStore } from '../state/posConfigStore';
 import { colors } from '../theme/styles';
+import type { Client } from '../types';
 import { formatTND, parseDecimal, round3 } from '../utils/format';
 import { Chip, FilterChips, Line } from './ui';
 
@@ -13,9 +14,13 @@ const WITH_REFERENCE = ['voucher', 'cheque'];
 
 type Draft = { code: string; amount: string; reference: string };
 
-/** Saisie du règlement : un mode, ou plusieurs dont un seul peut recevoir le reste. */
-export function usePayment(total: number) {
-  const modes = usePosConfigStore((state) => state.config.paymentModes);
+/**
+ * Saisie du règlement : un mode, ou plusieurs dont un seul peut recevoir le reste.
+ * `client` : client choisi, ou undefined là où l'on ne vend pas à crédit.
+ */
+export function usePayment(total: number, client?: Client | null) {
+  const allModes = usePosConfigStore((state) => state.config.paymentModes);
+  const modes = client === undefined ? allModes.filter((mode) => mode.kind !== 'account') : allModes;
   const [split, setSplit] = useState(false);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [received, setReceived] = useState('');
@@ -46,6 +51,10 @@ export function usePayment(total: number) {
   const amountReceived = cash && !Number.isNaN(receivedValue) ? round3(receivedValue) : undefined;
   const change = amountReceived === undefined ? null : round3(amountReceived - cash!.amount);
 
+  const onAccount = parts.find((part) => part.kind === 'account');
+  const owed = round3((client?.balance ?? 0) + (onAccount?.amount ?? 0));
+  const limit = client?.creditLimit ?? null;
+
   let error: string | null = null;
   if (blanks > 1) error = 'Indiquez le montant de chaque mode de paiement.';
   else if (blanks === 0 && remainder !== 0) {
@@ -55,6 +64,10 @@ export function usePayment(total: number) {
         : `Les paiements dépassent le total de ${formatTND(-remainder)}.`;
   } else if (parts.length > 1 && parts.some((part) => part.amount <= 0)) {
     error = 'Chaque mode de paiement doit avoir un montant.';
+  } else if (onAccount && !client) {
+    error = 'Choisissez un client enregistré pour vendre à crédit.';
+  } else if (onAccount && limit !== null && owed > limit) {
+    error = `Plafond de crédit dépassé : ${client!.name} devrait ${formatTND(owed)} pour ${formatTND(limit)} au plus.`;
   } else if (change !== null && change < 0) error = `Il manque ${formatTND(-change)} en espèces.`;
 
   const update = (code: string, patch: Partial<Draft>) =>

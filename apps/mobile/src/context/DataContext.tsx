@@ -646,6 +646,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
                   ...client,
                   totalSpent: client.totalSpent + queuedSale.total,
                   purchaseCount: client.purchaseCount + 1,
+                  balance:
+                    (client.balance ?? 0) +
+                    (queuedSale.payments ?? [])
+                      .filter((part) => part.kind === 'account')
+                      .reduce((sum, part) => sum + part.amount, 0),
                 }
               : client,
           ),

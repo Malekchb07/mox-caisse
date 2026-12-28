@@ -88,6 +88,9 @@ export type Client = {
   email?: string;
   totalSpent: number;
   purchaseCount: number;
+  /** Ce que le client doit déjà, et la dette acceptée au plus (null : pas de plafond). */
+  balance?: number;
+  creditLimit?: number | null;
 };
 
 export type DiningTable = DiningTableEvent;

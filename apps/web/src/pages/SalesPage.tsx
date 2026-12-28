@@ -257,6 +257,26 @@ export function SalesPage() {
                             Retour
                           </button>
                         ) : null}
+                        {canRefund && sale.status === 'completed' && sale.fiscalTickets?.[0] ? (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() =>
+                              navigate('/selling', {
+                                state: {
+                                  ticket: {
+                                    saleId: sale.id,
+                                    number: sale.fiscalTickets![0]!.ticketNumber,
+                                    amount: sale.amount,
+                                    customerId: sale.customerId ?? null,
+                                  },
+                                },
+                              })
+                            }
+                          >
+                            Facturer
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                     {expandedSaleId === sale.id ? (

@@ -154,7 +154,7 @@ function ModesTab({ token, run }: TabProps) {
       <h2>Modes de paiement proposés à la caisse</h2>
       <p className="muted">
         Seules les espèces entrent dans le tiroir et rendent la monnaie. Un mode désactivé reste
-        lisible sur les anciennes ventes.
+        lisible sur les anciennes ventes. « Crédit client » met la vente au compte du client choisi.
       </p>
       <div className="table-scroll">
         <table>

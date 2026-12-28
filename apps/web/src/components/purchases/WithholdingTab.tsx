@@ -208,7 +208,7 @@ function SettingsPanel({ token, saving, run, fail }: Shared) {
             <option value="PP">une personne physique</option>
           </select>
         </label>
-        <label>Matricule fiscal<input disabled value={settings.taxId ?? 'Non renseigné'} /><small>Se modifie dans « Équipe & accès ».</small></label>
+        <label>Matricule fiscal<input disabled value={settings.taxId ?? 'Non renseigné'} /><small>Se modifie dans « Conformité fiscale ».</small></label>
       </div>
       <div className="table-scroll">
         <table className="purchase-lines">

@@ -139,7 +139,7 @@ export default function POSScreen() {
   }, [discountInput, discountMode, subtotal]);
 
   const total = round3(Math.max(0, subtotal - discount));
-  const payment = usePayment(total);
+  const payment = usePayment(total, client);
   const { quickKeys, scaleFormats } = usePosConfigStore((state) => state.config);
   const quickProducts = quickKeys.flatMap((key) => {
     const product = products.find((candidate) => candidate.id === key.productId);

@@ -1442,6 +1442,31 @@ div[aria-busy] > .panel {
   }
 }
 
+/* ---------- Clients et factures ---------- */
+.sales-parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.sales-parties > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  padding: 12px 14px;
+  border: 1px solid #e5e9f0;
+  border-radius: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .sales-parties {
+    grid-template-columns: 1fr;
+  }
+}
+
 .form-grid + .secondary-button {
   margin-top: 13px;
 }

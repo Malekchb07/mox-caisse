@@ -72,9 +72,14 @@ export function BackofficeLayout({ children }: { children: React.ReactNode }) {
           {workspace.user.roles.some(
             (role) => role === 'owner' || role === 'manager' || role === 'accountant',
           ) ? (
-            <NavLink to="/purchases" className={({ isActive }) => (isActive ? 'active' : '')}>
-              <span>⇩</span> Achats & fournisseurs
-            </NavLink>
+            <>
+              <NavLink to="/selling" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>⇧</span> Clients & factures
+              </NavLink>
+              <NavLink to="/purchases" className={({ isActive }) => (isActive ? 'active' : '')}>
+                <span>⇩</span> Achats & fournisseurs
+              </NavLink>
+            </>
           ) : null}
           {workspace.user.roles.some((role) => role === 'owner' || role === 'manager') ? (
             <NavLink to="/pos-settings" className={({ isActive }) => (isActive ? 'active' : '')}>

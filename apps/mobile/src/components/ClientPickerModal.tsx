@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, sharedStyles as s } from '../theme/styles';
 import type { Client } from '../types';
+import { formatTND } from '../utils/format';
 import { EmptyState } from './ui';
 
 export default function ClientPickerModal({
@@ -55,6 +56,11 @@ export default function ClientPickerModal({
             <TouchableOpacity style={[s.card, { marginBottom: 10 }]} onPress={() => pick(item)}>
               <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{item.name}</Text>
               {item.phone ? <Text style={{ color: colors.textSecondary, marginTop: 2 }}>{item.phone}</Text> : null}
+              {item.balance ? (
+                <Text style={{ color: colors.textSecondary, marginTop: 2 }}>
+                  {item.balance > 0 ? `Doit ${formatTND(item.balance)}` : `Avance de ${formatTND(-item.balance)}`}
+                </Text>
+              ) : null}
             </TouchableOpacity>
           )}
           ListEmptyComponent={<EmptyState text="Aucun client trouvé." />}

@@ -621,7 +621,7 @@ export class SalesDocumentsService {
   private assertBillable({ seller, customer }: SalesDocumentParties): void {
     if (!seller.taxId || !seller.address) {
       throw new BadRequestException(
-        'Renseignez le matricule fiscal et l’adresse de l’entreprise dans « Équipe & accès » avant de facturer.',
+        'Renseignez le matricule fiscal et l’adresse de l’entreprise dans « Conformité fiscale » avant de facturer.',
       );
     }
     if (!customer.address) {
