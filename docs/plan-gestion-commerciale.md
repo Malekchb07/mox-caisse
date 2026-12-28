@@ -201,9 +201,48 @@ sont des factures papier ; une entreprise soumise à la facture électronique ne
 peut pas s'en contenter. Ne sont pas couverts non plus les ventes en devises et à
 l'export, et l'envoi des pièces par e-mail.
 
-### Lot 6 — Fidélité
+### Lot 6 — Fidélité (réalisé le 28/12/2026)
 
 - Carte, points, bons d'achat, crédit magasin, abonnements, notifications.
+
+**Terminé quand** : un bon ne se dépense jamais deux fois, même à deux caisses,
+et un retour reprend exactement les points que l'achat avait donnés.
+
+Vérifié par `apps/backend/test/loyalty.integration.test.js`.
+
+- **Réglages** : page « Fidélité », arrêtée au départ. Le propriétaire choisit le
+  barème, la valeur du bon et les durées. L'activer ajoute le mode de paiement
+  « Bon d'achat ».
+- **Points** : comptés au serveur, même pour une vente hors ligne. La part payée
+  avec un bon n'en donne pas. Les plus proches de leur fin partent les premiers.
+  Une correction manuelle demande un motif.
+- **Cartes** : numéro existant ou créé par l'application (préfixe 98), à imprimer.
+  La caisse retrouve le client en scannant sa carte, même hors ligne.
+- **Bons** : code à scanner (préfixe 99), utilisable en plusieurs fois, un bon par
+  ticket. Le payer demande une connexion. Une vente avec bon envoyée plus de dix
+  minutes après est gardée même si le bon a servi ailleurs : l'écart est inscrit
+  au journal d'audit.
+- **Crédit magasin** : un retour rendu en « Bon d'achat » crée un bon au code
+  imprimé sur le ticket. La part payée avec un bon ne se rend jamais en argent.
+- **Abonnements** : un article devient une formule (durée, passages, remise). Le
+  vendre ouvre l'abonnement, le revendre le prolonge, le rendre le raccourcit. Un
+  passage ne sort rien du stock. La remise est proposée par la caisse.
+- **À prévenir** : liste des clients qui ont donné leur accord, avec un message
+  prêt pour WhatsApp ou SMS. Rien ne part tout seul ; l'envoi automatique est
+  prévu au lot 8.
+- **Mise à jour d'une base existante** : `prisma db push` ajoute neuf tables, un
+  mode de paiement et un champ vide à la fiche client ; rien n'est converti.
+
+À confirmer avec un expert-comptable :
+
+- la TVA d'une vente payée avec un bon gratuit : elle est comptée sur le prix
+  entier, comme pour un paiement, et non comme une remise ;
+- la TVA d'un abonnement, comptée en entier le jour de la vente ;
+- la durée de validité d'un crédit magasin, et la protection des données des
+  clients (accord, déclaration éventuelle).
+
+Non couvert : la vente de cartes cadeaux, les bons et abonnements à
+l'encaissement des tables, et la réservation d'un bon hors ligne.
 
 ### Lot 7 — E-commerce et logistique
 
